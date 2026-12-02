@@ -1,6 +1,6 @@
 # speech2audacity
 
-Convert Adventure Creator HTML script sheets into Audacity region labels, optionally fitting the labels to silence boundaries in a single WAV recording. No cloud services, speech recognition or third-party Python packages.
+A local voice-over production tool: align Adventure Creator HTML script sheets to recorded speech, review/edit regions, and export individual WAV files or Audacity labels. No cloud services, speech recognition or third-party Python packages.
 
 ## Quick start (Windows)
 
@@ -14,6 +14,18 @@ In Audacity, open the WAV, then **File > Import > Labels** and select the TXT. V
 
 On macOS/Linux use python3 instead of py; Linux may require python3-tk. GUI has not been tested on all platforms.
 
+## Timeline and rapid review
+
+- Click a region to select it; use **Focus selected** to zoom to it.
+- Drag its yellow start/end handles, or use F2 to enter exact times. Neighboring regions cannot be crossed.
+- Zoom with the mouse wheel or Zoom buttons; pan with the horizontal scrollbar; Fit all resets the view.
+- On Windows, **Play onward** plays successive visible rows (the flagged-only filter is respected); Stop cancels the sequence. Double-click or Enter previews one region.
+- Input paths, alignment settings and the last output directory are remembered locally on normal exit (Windows: %APPDATA%/speech2audacity/settings.json). Region edits are not saved across sessions; export labels or WAVs before closing.
+
+## Standalone Windows build
+
+The Windows build workflow can be run manually from GitHub Actions, or on a version tag. Download the resulting artifact and extract it, then launch speech2audacity.exe. Python is not needed on the target machine. The executable is unsigned; Windows may show a SmartScreen warning. The source launcher remains available.
+
 ## CLI
 
     py speech2audacity.py "script.html" --audio "recording.wav"
@@ -26,7 +38,7 @@ The default output is script_labels.txt beside the script. Existing files are pr
 
 ## Alignment and limitations
 
-Automatic mode (the GUI and CLI default) estimates thresholds from the recording, evaluates up to eight distinct threshold/gap configurations, and ranks ordered segmentations using expected line lengths, missed audible frames and boundary quietness. Manual mode remains available (CLI: provide --threshold or --min-gap). The review interface shows duration anomalies, alternative boundaries and other heuristic flags. These flags are NOT calibrated confidence or verification of spoken words. No flags does not mean a match is correct. The envelope is an RMS overview, not an editable waveform. In-app audio preview is currently Windows-only; use Audacity to listen on other platforms. It does not recognize words. The WAV must contain one take per line in script order (or filtered character order), without overlapping speech. Missing/repeated takes can misassign all subsequent labels even if the count is right. Always listen and verify. The tool refuses to guess when there are too few candidate gaps. Try shorter minimum silence, a higher threshold (e.g. -30), or estimated labels. A lower threshold helps retain quiet speech. Long pauses between lines improve results.
+Automatic mode (the GUI and CLI default) estimates thresholds from the recording, evaluates up to eight distinct threshold/gap configurations, and ranks ordered segmentations using expected line lengths, missed audible frames and boundary quietness. Manual mode remains available (CLI: provide --threshold or --min-gap). The review interface shows duration anomalies, alternative boundaries and other heuristic flags. These flags are NOT calibrated confidence or verification of spoken words. No flags does not mean a match is correct. The editable region timeline displays a 20 ms RMS envelope rather than a sample-accurate waveform. In-app audio preview is currently Windows-only; use Audacity to listen on other platforms. It does not recognize words. The WAV must contain one take per line in script order (or filtered character order), without overlapping speech. Missing/repeated takes can misassign all subsequent labels even if the count is right. Always listen and verify. The tool refuses to guess when there are too few candidate gaps. Try shorter minimum silence, a higher threshold (e.g. -30), or estimated labels. A lower threshold helps retain quiet speech. Long pauses between lines improve results.
 
 Use integer PCM WAV (16 or 24 bit recommended; Python 3.12+ supports extensible PCM). Float WAV is not supported. The tool never edits the recording. Direct WAV export preserves sample rate, channel count and integer PCM bit depth; it does not normalize, downmix, resample, or copy ancillary WAV metadata. Use a separate output folder and verify the speech content before importing the files into your game. It preserves filename spaces and script order and rejects duplicate names.
 
