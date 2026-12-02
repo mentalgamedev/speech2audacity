@@ -235,76 +235,8 @@ def write_labels(path, regions, overwrite=False):
 
 
 def gui():
-    import tkinter as tk
-    from tkinter import filedialog, messagebox, ttk
-
-    root = tk.Tk()
-    root.title("speech2audacity")
-    root.columnconfigure(1, weight=1)
-    variables = {}
-    fields = [
-        ("AC script HTML", "", [("HTML", "*.html *.htm")]),
-        ("Recording WAV (optional)", "", [("WAV", "*.wav")]),
-        ("Character filter (optional)", "", None),
-        ("Threshold (dBFS)", "-40", None),
-        ("Minimum silence (seconds)", "0.18", None),
-        ("Leading padding (seconds)", "0.10", None),
-        ("Trailing padding (seconds)", "0.15", None),
-        ("Estimate interval without WAV (seconds)", "3", None),
-    ]
-    for row, (label, default, types) in enumerate(fields):
-        value = tk.StringVar(value=default)
-        variables[label] = value
-        ttk.Label(root, text=label).grid(row=row, column=0, sticky="w", padx=12, pady=5)
-        ttk.Entry(root, textvariable=value, width=48).grid(row=row, column=1, sticky="ew", padx=5)
-        if types:
-            def browse(v=value, t=types):
-                path = filedialog.askopenfilename(filetypes=t)
-                if path:
-                    v.set(path)
-            ttk.Button(root, text="Browse", command=browse).grid(row=row, column=2, padx=8)
-
-    def get(label):
-        return variables[label].get().strip()
-
-    report = tk.Text(root, height=10, width=85, wrap="word")
-    report.grid(row=10, column=0, columnspan=3, sticky="nsew", padx=12, pady=10)
-    root.rowconfigure(10, weight=1)
-
-    def generate(estimated=False):
-        try:
-            script = Path(get(fields[0][0]))
-            lines = read_script(script, get(fields[2][0]) or None)
-            audio = get(fields[1][0])
-            if audio and not estimated:
-                root.config(cursor="watch")
-                root.update_idletasks()
-                regions, warnings = align(lines, Path(audio), **{
-                    key: float(get(fields[index][0])) for index, key in
-                    enumerate(("threshold", "min_gap", "leading", "trailing"), 3)
-                })
-            else:
-                duration = rms_frames(Path(audio))[2] if audio else None
-                regions = estimate(lines, duration, float(get(fields[7][0])))
-                warnings = ["Estimated positions only; adjust every label manually."]
-            report.delete("1.0", "end")
-            report.insert("end", f"{len(lines)} lines\n"+"\n".join(warnings))
-            output = filedialog.asksaveasfilename(defaultextension=".txt",
-                initialfile=script.stem+"_labels.txt", filetypes=[("Audacity labels", "*.txt")])
-            if output:
-                target = Path(output)
-                if target.resolve() == script.resolve() or (audio and target.resolve() == Path(audio).resolve()):
-                    raise ValueError("Output must not replace an input file.")
-                write_labels(target, regions, overwrite=True)
-                report.insert("end", f"\nSaved: {target}")
-        except (OSError, ValueError, EOFError) as exc:
-            messagebox.showerror("Could not generate labels", str(exc))
-        finally:
-            root.config(cursor="")
-
-    ttk.Button(root, text="Generate labels", command=generate).grid(row=9, column=1, sticky="ew", padx=5, pady=10)
-    ttk.Button(root, text="Estimate only", command=lambda: generate(True)).grid(row=9, column=2, padx=8)
-    root.mainloop()
+    from review_gui import gui as launch
+    launch()
 
 
 def main():
@@ -313,8 +245,8 @@ def main():
     parser.add_argument("--audio", type=Path)
     parser.add_argument("--output", "-o", type=Path)
     parser.add_argument("--character")
-    parser.add_argument("--threshold", type=float, default=-40)
-    parser.add_argument("--min-gap", type=float, default=0.18)
+    parser.add_argument("--threshold", type=float, help="Manual threshold (default automatic)")
+    parser.add_argument("--min-gap", type=float, help="Manual minimum gap (default automatic)")
     parser.add_argument("--leading", type=float, default=0.10)
     parser.add_argument("--trailing", type=float, default=0.15)
     parser.add_argument("--duration", type=float)
@@ -328,8 +260,19 @@ def main():
     try:
         lines = read_script(args.script, args.character)
         if args.audio and not args.estimate:
-            regions, warnings = align(lines, args.audio, threshold=args.threshold,
-                min_gap=args.min_gap, leading=args.leading, trailing=args.trailing)
+            from alignment import auto_fit, manual_fit
+            levels, step, duration = rms_frames(args.audio)
+            padding = dict(leading=args.leading, trailing=args.trailing)
+            if args.threshold is None and args.min_gap is None:
+                result = auto_fit(lines, levels, step, duration, **padding)
+            else:
+                result = manual_fit(lines, levels, step, duration,
+                    threshold=args.threshold if args.threshold is not None else -40,
+                    min_gap=args.min_gap if args.min_gap is not None else 0.18, **padding)
+            regions = result.regions
+            warnings = [f"{result.alternatives} fits; selected {result.threshold:g} dBFS, {result.min_gap:g}s gap.",
+                        *result.warnings,
+                        *(f"{r.region.name}: {'; '.join(r.flags)}" for r in result.reviews if r.flags)]
         else:
             duration = args.duration
             if args.audio and duration is None:
@@ -348,4 +291,6 @@ def main():
 
 
 if __name__ == "__main__":
+    import sys
+    sys.modules["speech2audacity"] = sys.modules[__name__]
     main()
