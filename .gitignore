@@ -221,3 +221,12 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Private voice-over production data
+/private/
+/recordings/
+/scripts/
+/output/
+*.wav
+*.WAV
+*_labels.txt
