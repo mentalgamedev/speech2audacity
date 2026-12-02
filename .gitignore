@@ -230,3 +230,6 @@ __marimo__/
 *.wav
 *.WAV
 *_labels.txt
+
+# Local alignment projects
+*.s2a

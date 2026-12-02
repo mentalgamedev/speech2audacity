@@ -14,6 +14,7 @@ from speech2audacity import read_script, rms_frames, estimate, write_labels
 from alignment import auto_fit, manual_fit, Review
 from audio_export import edit_region, export_wavs, preview_wav
 from timeline import View, drag_bounds, load_settings, save_settings
+from project import Snapshot, History, fingerprint, save_project, load_project, STATES
 
 try:
     import winsound
@@ -24,7 +25,7 @@ except ImportError:
 def gui():
     root = tk.Tk()
     root.title("speech2audacity — alignment review")
-    root.geometry("1100x800")
+    root.geometry("1240x850")
     root.minsize(900,600)
     root.columnconfigure(0, weight=1)
     root.rowconfigure(3, weight=1)
@@ -74,6 +75,10 @@ def gui():
     temp=tempfile.TemporaryDirectory(prefix="speech2audacity-")
     preview_path=Path(temp.name)/"preview.wav"
     flagged_only=tk.BooleanVar(value=False)
+    approved_only=tk.BooleanVar(value=False)
+    syncing=False
+    project_bar=ttk.Frame(form)
+    project_bar.grid(row=4,column=0,columnspan=3,sticky="ew",pady=(6,0))
 
     timeline_frame=ttk.Frame(root,padding=(10,0))
     timeline_frame.grid(row=2,column=0,sticky="ew")
@@ -90,10 +95,10 @@ def gui():
     tableframe.grid(row=3,column=0,sticky="nsew")
     tableframe.rowconfigure(0,weight=1)
     tableframe.columnconfigure(0,weight=1)
-    columns=("name","text","start","end","duration","review")
+    columns=("name","text","start","end","duration","state","review")
     table=ttk.Treeview(tableframe,columns=columns,show="headings",selectmode="browse")
-    for key,label,width in zip(columns,("Filename","Dialogue","Start","End","Length","Review"),
-                              (155,350,68,68,65,190)):
+    for key,label,width in zip(columns,("Filename","Dialogue","Start","End","Length","State","Review"),
+                              (155,320,65,65,60,90,200)):
         table.heading(key,text=label)
         table.column(key,width=width,stretch=key in ("text","review"))
     table.grid(row=0,column=0,sticky="nsew")
@@ -101,6 +106,8 @@ def gui():
     scroll.grid(row=0,column=1,sticky="ns")
     table.configure(yscrollcommand=scroll.set)
     table.tag_configure("flag",foreground="#b45309")
+    table.tag_configure("approved",foreground="#16714a")
+    table.tag_configure("missing",foreground="#a12c2c")
     detail=tk.StringVar(value="Select a line to inspect its dialogue.")
     ttk.Label(root,textvariable=detail,wraplength=900,padding=10).grid(row=4,column=0,sticky="ew")
     ttk.Label(root,textvariable=status,wraplength=920,padding=10).grid(row=5,column=0,sticky="ew")
@@ -113,16 +120,41 @@ def gui():
         if winsound:
             winsound.PlaySound(None,0)
 
+    def current():
+        return state["data"]["history"].current
+
+    def line_for(i):
+        return current().line(state["data"]["lines"],i)
+
+    def sync_reviews():
+        # Keep chronological slot order for the existing timeline and preview code.
+        state["data"]["reviews"]=current().slots
+
     def update_buttons():
-        selected = bool(state['data'] and table.selection())
+        data=state["data"]
+        selected = bool(data and table.selection() and not state['busy'])
+        for button in (swap_button,suggest_button,approve_button,mark_button):
+            button.configure(state="normal" if selected else "disabled")
+        save_button.configure(state="normal" if data and not state["busy"] else "disabled")
+        open_button.configure(state="disabled" if state["busy"] else "normal")
+        undo_button.configure(state="normal" if data and not state["busy"] and data["history"].undo_stack else "disabled")
+        redo_button.configure(state="normal" if data and not state["busy"] and data["history"].redo_stack else "disabled")
         sequence_button.configure(state="normal" if winsound and selected and state["data"]["audio"] else "disabled")
         edit_button.configure(state='normal' if selected else 'disabled')
-        reset_button.configure(state='normal' if state['data'] else 'disabled')
-        wav_button.configure(state='normal' if state['data'] and state['data']['audio'] else 'disabled')
+        reset_button.configure(state='normal' if data and not state['busy'] else 'disabled')
+        wav_button.configure(state='normal' if data and data['audio'] and not state['busy'] else 'disabled')
         analyze_button.configure(state="disabled" if state["busy"] else "normal")
-        export_button.configure(state="normal" if state["data"] else "disabled")
-        preview_button.configure(state="normal" if winsound and state["data"] and
-                                 state["data"]["audio"] and table.selection() else "disabled")
+        export_button.configure(state="normal" if data and not state["busy"] else "disabled")
+        preview_button.configure(state="normal" if winsound and selected and data["audio"] else "disabled")
+
+    def inputs_changed(*_):
+        if not syncing:
+            if state["data"]:
+                status.set("Inputs changed. Analyze to replace the active project; current review still uses its original files.")
+            elif state["busy"]:
+                status.set("Analysis in progress; current input changes are not part of this run.")
+            else:
+                status.set("Select Analyze to load the input files.")
 
     def invalidate(*_):
         nonlocal view
@@ -150,7 +182,9 @@ def gui():
             r=review.region
             if r.end<view.start or r.start>view.start+view.span: continue
             x1,x2=view.position(r.start)*width,view.position(r.end)*width
-            color="#916020" if review.flags else "#275e53"
+            color="#916020" if row_flags(i) else "#275e53"
+            if current().states[i]=="Approved": color="#276b47"
+            if current().states[i]=="Missing": color="#79393a"
             if selected and selected[0]==str(i): color="#355fa3"
             canvas.create_rectangle(max(0,x1),4,min(width,x2),height-24,fill=color,outline="")
         levels=data["levels"]
@@ -219,39 +253,203 @@ def gui():
         zoom(1.5 if direction else 1/1.5,event.x/max(1,canvas.winfo_width()))
         return "break"
 
+    def row_flags(i):
+        snap=current()
+        flags=list(snap.slots[i].flags)
+        if i in state["data"].get("suggestions",{}):
+            flags.append("Possible adjacent swap")
+        return flags
+
+    def row_values(i):
+        r=current().slots[i].region
+        line=line_for(i)
+        return (line.name,line.text,f"{r.start:.2f}",f"{r.end:.2f}",
+                f"{r.end-r.start:.2f}",current().states[i],
+                "; ".join(row_flags(i)) or "No heuristic flags")
+
+    def row_tag(i):
+        status=current().states[i]
+        if status=="Approved": return ("approved",)
+        if status=="Missing": return ("missing",)
+        if row_flags(i) or status=="Needs review": return ("flag",)
+        return ()
+
     def update_row(i):
-        data=state["data"]
-        review=data["reviews"][i]
-        r=review.region
-        line=data["lines"][i]
         if table.exists(str(i)):
-            table.item(str(i),values=(line.name,line.text,f"{r.start:.2f}",f"{r.end:.2f}",
-                f"{r.end-r.start:.2f}","; ".join(review.flags) or "No heuristic flags"),
-                tags=("flag",) if review.flags else ())
+            table.item(str(i),values=row_values(i),tags=row_tag(i))
+
+    def update_summary():
+        data=state["data"]
+        if not data: return
+        snap=current()
+        approved=snap.states.count("Approved")
+        missing=snap.states.count("Missing")
+        dirty=" *unsaved*" if snap!=data["saved_snapshot"] else ""
+        name=data["project_path"].name if data["project_path"] else data["script"].name
+        status.set(f"{name}{dirty} · {approved}/{len(snap.slots)} approved · {missing} missing · "
+                   f"{len(data['suggestions'])//2} possible swaps. Words not verified automatically.")
+
+    def refresh(keep=None):
+        data=state["data"]
+        if keep is None and table.selection(): keep=table.selection()[0]
+        table.delete(*table.get_children())
+        if data:
+            data["suggestions"]=current().suggestions(data["lines"])
+            for i,review in enumerate(current().slots):
+                if flagged_only.get() and (current().states[i]=="Approved" or
+                    not (row_flags(i) or current().states[i] in ("Needs review","Missing"))):
+                    continue
+                table.insert("","end",iid=str(i),values=row_values(i),tags=row_tag(i))
+            if keep is not None and table.exists(str(keep)):
+                table.selection_set(str(keep))
+                table.see(str(keep))
+            update_summary()
+        detail.set("Select a line to inspect its dialogue.")
+        selection()
+
+    def commit(value,keep=None):
+        if state["busy"]: return
+        stop()
+        if state["data"]["history"].change(value):
+            sync_reviews()
+            refresh(keep)
 
     def apply_region(i,start,end):
         data=state["data"]
-        updated=edit_region([r.region for r in data["reviews"]],i,start,end,data["duration"])
-        reviews=list(data["reviews"])
-        reviews[i]=Review(updated[i],("Manually adjusted; verify by listening",))
-        data["reviews"]=tuple(reviews)
-        update_row(i)
-        draw()
+        snap=current()
+        updated=edit_region([r.region for r in snap.slots],i,start,end,data["duration"])
+        review=Review(updated[i],("Manually adjusted; verify by listening",))
+        if drag["index"] is not None:
+            # Preview edits during drag, create a single undo entry on release.
+            data["history"].current=snap.with_review(i,review)
+            sync_reviews()
+            update_row(i)
+            draw()
+        else:
+            commit(snap.with_review(i,review),i)
 
-    def refresh():
-        table.delete(*table.get_children())
+    def undo():
+        if state["data"] and not state["busy"]:
+            stop()
+            state["data"]["history"].undo()
+            sync_reviews()
+            refresh()
+
+    def redo():
+        if state["data"] and not state["busy"]:
+            stop()
+            state["data"]["history"].redo()
+            sync_reviews()
+            refresh()
+
+    def selected_index():
+        return int(table.selection()[0]) if state["data"] and table.selection() and not state["busy"] else None
+
+    def swap_selected(suggested=False):
+        i=selected_index()
+        if i is None: return
         data=state["data"]
-        if data:
-            for i,(line,review) in enumerate(zip(data["lines"],data["reviews"])):
-                if flagged_only.get() and not review.flags: continue
-                r=review.region
-                table.insert("","end",iid=str(i),values=(line.name,line.text,
-                    f"{r.start:.2f}",f"{r.end:.2f}",f"{r.end-r.start:.2f}",
-                    "; ".join(review.flags) or "No heuristic flags"),
-                    tags=("flag",) if review.flags else ())
-        detail.set("Select a line to inspect its dialogue.")
-        draw()
+        j=data["suggestions"].get(i)
+        if suggested:
+            if j is None:
+                messagebox.showinfo("No suggestion","No strong adjacent duration-based swap suggestion for this line.")
+                return
+            if messagebox.askyesno("Confirm suggested swap",
+                f"Swap audio assignments?\n\n{line_for(i).text}\n↔\n{line_for(j).text}\n\n"
+                "Duration is only a hint; verify both recordings by listening."):
+                commit(current().swap(i,j),i)
+            return
+        dialog=tk.Toplevel(root)
+        dialog.title("Swap assignments")
+        dialog.transient(root)
+        dialog.grab_set()
+        ttk.Label(dialog,text=f"Swap {line_for(i).name} with:",padding=10).pack(anchor="w")
+        candidates=[k for k in range(len(current().slots)) if k!=i]
+        if not candidates:
+            dialog.destroy()
+            return
+        options=[f"{k+1}: {line_for(k).name} — {line_for(k).text}" for k in candidates]
+        combo=ttk.Combobox(dialog,values=options,state="readonly",width=85)
+        combo.pack(padx=10,pady=5)
+        default=j if j in candidates else (i+1 if i+1 in candidates else i-1)
+        combo.current(candidates.index(default))
+        def apply():
+            k=candidates[combo.current()]
+            dialog.destroy()
+            commit(current().swap(i,k),i)
+        ttk.Button(dialog,text="Swap",command=apply).pack(pady=10)
+        dialog.bind("<Return>",lambda e:apply())
+        dialog.bind("<Escape>",lambda e:dialog.destroy())
+
+    def mark_selected(status=None,advance=False):
+        i=selected_index()
+        if i is None: return
+        if status is None:
+            dialog=tk.Toplevel(root)
+            dialog.title("Review status")
+            dialog.transient(root)
+            dialog.grab_set()
+            value=tk.StringVar(value=current().states[i])
+            for s in STATES:
+                ttk.Radiobutton(dialog,text=s,variable=value,value=s).pack(anchor="w",padx=12,pady=3)
+            def apply():
+                dialog.destroy()
+                if value.get()=="Missing" and not messagebox.askyesno("Mark missing",
+                    "Exclude this line from exports? Its audio slot is retained for reassignment."):
+                    return
+                commit(current().mark(i,value.get()),i)
+            ttk.Button(dialog,text="Apply",command=apply).pack(pady=8)
+            return
+        commit(current().mark(i,status),i)
+        if advance:
+            next_row=next((x for x in table.get_children() if int(x)>i),None)
+            if next_row is not None:
+                table.selection_set(next_row)
+                table.see(next_row)
+                if winsound and state["data"]["audio"]: preview()
+
+    def save_current():
+        data=state["data"]
+        if not data or state["busy"]: return False
+        target=data["project_path"]
+        if not target:
+            p=filedialog.asksaveasfilename(defaultextension=".s2a",initialfile=data["script"].stem+".s2a",
+                                            filetypes=[("speech2audacity project","*.s2a")])
+            if not p: return False
+            target=Path(p)
+        try:
+            save_project(target,data,current(),locations["output"])
+            data["project_path"]=target
+            data["saved_snapshot"]=current()
+            update_summary()
+            return True
+        except (OSError,ValueError) as exc:
+            messagebox.showerror("Could not save project",str(exc))
+            return False
+
+    def allow_replace():
+        data=state["data"]
+        if not data or current()==data["saved_snapshot"]: return True
+        answer=messagebox.askyesnocancel("Unsaved changes","Save project changes before continuing?")
+        if answer is None: return False
+        return save_current() if answer else True
+
+    def open_project():
+        if state["busy"] or not allow_replace(): return
+        p=filedialog.askopenfilename(filetypes=[("speech2audacity project","*.s2a")])
+        if not p: return
+        stop()
+        state["generation"]+=1
+        generation=state["generation"]
+        state["busy"]=True
+        status.set("Opening project and verifying source files…")
         update_buttons()
+        def work():
+            try:
+                results.put((generation,load_project(Path(p)),None))
+            except Exception as exc:
+                results.put((generation,None,str(exc)))
+        threading.Thread(target=work,daemon=True).start()
 
     def selection(_event=None):
         nonlocal view
@@ -259,7 +457,7 @@ def gui():
         chosen=table.selection()
         if data and chosen:
             i=int(chosen[0])
-            line=data["lines"][i]
+            line=line_for(i)
             detail.set(f"{line.character} — {line.text}")
             r=data["reviews"][i].region
             if drag["index"] is None:
@@ -269,7 +467,7 @@ def gui():
 
     def select_canvas(event):
         data=state["data"]
-        if not data: return
+        if not data or state["busy"]: return
         width=max(1,canvas.winfo_width())
         selected=table.selection()
         if selected:
@@ -281,7 +479,7 @@ def gui():
                 distance,edge=min(candidates)
                 if distance<=8:
                     stop()
-                    drag.update(index=i,edge=edge,original=data["reviews"][i])
+                    drag.update(index=i,edge=edge,original=current())
                     return
         time=view.at(event.x/width)
         for i,review in enumerate(data["reviews"]):
@@ -301,12 +499,18 @@ def gui():
 
     def release_canvas(_event):
         if drag["index"] is not None:
+            i=drag["index"]
+            changed=current()
+            state["data"]["history"].current=drag["original"]
             drag.update(index=None,edge=None,original=None)
-            status.set("Boundary adjusted. Listen to confirm before export.")
+            commit(changed,i)
+            sync_reviews()
+            refresh(i)
 
     def analyze():
-        if state["busy"]: return
-        invalidate()
+        if state["busy"] or not allow_replace(): return
+        stop()
+        state["generation"]+=1
         snapshot={k:v.get().strip() for k,v in values.items()}
         generation=state["generation"]
         state["busy"]=True
@@ -314,9 +518,12 @@ def gui():
         update_buttons()
         def work():
             try:
-                script=Path(snapshot["script"])
+                script=Path(snapshot["script"]).resolve()
                 lines=read_script(script,snapshot["character"] or None)
-                audio=Path(snapshot["audio"]) if snapshot["audio"] else None
+                audio=Path(snapshot["audio"]).resolve() if snapshot["audio"] else None
+                snapshot["script"]=str(script)
+                snapshot["audio"]=str(audio) if audio else ""
+                hashes={"script":fingerprint(script),"audio":fingerprint(audio) if audio else None}
                 levels,step,duration=rms_frames(audio) if audio else ([],0.02,0)
                 mode=snapshot["mode"]
                 if not audio or mode=="Estimate only":
@@ -332,15 +539,18 @@ def gui():
                     reviews=result.reviews
                     summary=(f"{result.alternatives} candidate fits; selected {result.threshold:g} dBFS, "
                              f"{result.min_gap:g}s gap.")
-                data=dict(script=script,audio=audio,lines=lines,reviews=reviews,
-                          duration=duration,levels=levels,step=step,summary=summary,original_reviews=reviews)
+                original=Snapshot.initial(reviews)
+                data=dict(script=script,audio=audio,lines=lines,
+                          duration=duration,levels=levels,step=step,summary=summary,
+                          original=original,history=History(original),saved_snapshot=original,
+                          project_path=None,inputs=snapshot,hashes=hashes)
                 results.put((generation,data,None))
             except Exception as exc:
                 results.put((generation,None,str(exc)))
         threading.Thread(target=work,daemon=True).start()
 
     def poll():
-        nonlocal view
+        nonlocal view,syncing
         try:
             while True:
                 generation,data,error=results.get_nowait()
@@ -349,11 +559,18 @@ def gui():
                     if error:
                         status.set("Analysis failed: "+error)
                     else:
+                        stop()
                         state["data"]=data
+                        sync_reviews()
+                        syncing=True
+                        try:
+                            for key,value in data["inputs"].items():
+                                if key in values: values[key].set(value)
+                        finally:
+                            syncing=False
+                        if "output" in data: locations["output"]=data["output"]
                         view=View.full(data["duration"])
-                        count=sum(bool(r.flags) for r in data["reviews"])
-                        status.set(f"{len(data['reviews'])} regions · {count} flagged. {data['summary']} "
-                                   "Words not verified; listen to all assignments before export.")
+                        table.delete(*table.get_children())
                         refresh()
                 update_buttons()
         except queue.Empty:
@@ -362,7 +579,7 @@ def gui():
 
     def play_index(i):
         data=state["data"]
-        if not winsound or not data or not data["audio"]: return
+        if not winsound or not data or not data["audio"] or state["busy"]: return
         region=data["reviews"][i].region
         try:
             winsound.PlaySound(None,0)
@@ -406,7 +623,7 @@ def gui():
     def edit_selected():
         data=state["data"]
         selected=table.selection()
-        if not data or not selected: return
+        if not data or not selected or state["busy"]: return
         i=int(selected[0])
         region=data["reviews"][i].region
         stop()
@@ -414,7 +631,7 @@ def gui():
         dialog.title("Adjust region")
         dialog.transient(root)
         dialog.grab_set()
-        ttk.Label(dialog,text=data["lines"][i].text,wraplength=460,padding=10).grid(row=0,column=0,columnspan=2)
+        ttk.Label(dialog,text=line_for(i).text,wraplength=460,padding=10).grid(row=0,column=0,columnspan=2)
         start=tk.StringVar(value=f"{region.start:.6f}")
         end=tk.StringVar(value=f"{region.end:.6f}")
         for row,(label,var) in enumerate((("Start (seconds)",start),("End (seconds)",end)),1):
@@ -422,17 +639,8 @@ def gui():
             ttk.Entry(dialog,textvariable=var).grid(row=row,column=1,padx=10,pady=5)
         def apply():
             try:
-                updated=edit_region([r.region for r in data["reviews"]],i,
-                                    float(start.get()),float(end.get()),data["duration"])
-                reviews=list(data["reviews"])
-                reviews[i]=Review(updated[i],("Manually adjusted; verify by listening",))
-                data["reviews"]=tuple(reviews)
+                apply_region(i,float(start.get()),float(end.get()))
                 dialog.destroy()
-                refresh()
-                if table.exists(str(i)):
-                    table.selection_set(str(i))
-                    table.see(str(i))
-                status.set("Region adjusted. Listen to confirm before export.")
             except ValueError as exc:
                 messagebox.showerror("Invalid boundary",str(exc),parent=dialog)
         ttk.Button(dialog,text="Apply",command=apply).grid(row=3,column=1,padx=10,pady=10)
@@ -442,18 +650,19 @@ def gui():
 
     def reset_regions():
         data=state["data"]
-        if data and messagebox.askyesno("Reset regions","Discard all manual boundary edits?"):
-            stop()
-            data["reviews"]=data["original_reviews"]
-            refresh()
-            status.set("Original analysis restored.")
+        if data and not state["busy"] and messagebox.askyesno("Reset project","Restore original regions, assignments and review states?"):
+            commit(data["original"])
 
     def export_audio():
         data=state["data"]
         if not data or not data["audio"]: return
+        regions=current().export_regions(data["lines"],approved_only.get())
+        if not regions:
+            messagebox.showinfo("Nothing to export","No recordings match the export selection.")
+            return
         if not messagebox.askyesno("Export WAV files",
-            f"Export all {len(data['reviews'])} regions, including filtered and flagged rows? "
-            "Check the spoken content and boundaries first. Existing files will not be overwritten."):
+            f"Export {len(regions)} {'approved' if approved_only.get() else 'non-missing'} recordings? "
+            "Existing files will not be overwritten. Check the spoken content first."):
             return
         folder=filedialog.askdirectory(title="Choose WAV output folder (preferably empty)",initialdir=locations["output"] or str(data["audio"].parent))
         if not folder: return
@@ -461,7 +670,9 @@ def gui():
             stop()
             root.config(cursor="watch")
             root.update_idletasks()
-            paths=export_wavs(data["audio"],Path(folder),[r.region for r in data["reviews"]])
+            if fingerprint(data["audio"])!=data["hashes"]["audio"] or fingerprint(data["script"])!=data["hashes"]["script"]:
+                raise ValueError("Source files changed. Reanalyze before export.")
+            paths=export_wavs(data["audio"],Path(folder),regions)
             locations["output"]=folder
             status.set(f"Exported {len(paths)} WAV files to {folder}")
             messagebox.showinfo("Export complete",f"Created {len(paths)} WAV files.")
@@ -473,6 +684,10 @@ def gui():
     def export():
         data=state["data"]
         if not data: return
+        regions=current().export_regions(data["lines"],approved_only.get())
+        if not regions:
+            messagebox.showinfo("Nothing to export","No recordings match the export selection.")
+            return
         if not messagebox.askyesno("Verify labels","Export these proposed labels? Check the spoken content "
                                   "and boundaries in Audacity before exporting speech files."):
             return
@@ -483,8 +698,12 @@ def gui():
             target=Path(p)
             if target.resolve()==data["script"].resolve() or (data["audio"] and target.resolve()==data["audio"].resolve()):
                 raise ValueError("Output must not replace an input file.")
-            write_labels(target,[r.region for r in data["reviews"]],overwrite=True)
-            status.set(f"Saved {len(data['reviews'])} labels to {target}")
+            if target.resolve()==data["project_path"]:
+                raise ValueError("Labels cannot replace the project file.")
+            if fingerprint(data["script"])!=data["hashes"]["script"] or (data["audio"] and fingerprint(data["audio"])!=data["hashes"]["audio"]):
+                raise ValueError("Source files changed. Reanalyze before export.")
+            write_labels(target,regions,overwrite=True)
+            status.set(f"Saved {len(regions)} labels to {target}")
         except (OSError,ValueError) as exc:
             messagebox.showerror("Export failed",str(exc))
 
@@ -509,10 +728,32 @@ def gui():
     ttk.Button(navigation,text="Fit all",command=full_view).pack(side="left",padx=3)
     ttk.Button(navigation,text="Focus selected",command=focus_region).pack(side="left",padx=3)
     horizontal.configure(command=scroll_view)
-    for variable in values.values(): variable.trace_add("write",invalidate)
+    open_button=ttk.Button(project_bar,text="Open project…",command=open_project)
+    open_button.pack(side="left")
+    save_button=ttk.Button(project_bar,text="Save project",command=save_current)
+    save_button.pack(side="left",padx=3)
+    undo_button=ttk.Button(project_bar,text="Undo",command=undo)
+    undo_button.pack(side="left",padx=3)
+    redo_button=ttk.Button(project_bar,text="Redo",command=redo)
+    redo_button.pack(side="left",padx=3)
+    swap_button=ttk.Button(project_bar,text="Swap assignment…",command=swap_selected)
+    swap_button.pack(side="left",padx=3)
+    suggest_button=ttk.Button(project_bar,text="Suggested swap",command=lambda:swap_selected(True))
+    suggest_button.pack(side="left",padx=3)
+    approve_button=ttk.Button(project_bar,text="Approve & next",command=lambda:mark_selected("Approved",True))
+    approve_button.pack(side="left",padx=3)
+    mark_button=ttk.Button(project_bar,text="Review status…",command=mark_selected)
+    mark_button.pack(side="left",padx=3)
+    ttk.Checkbutton(project_bar,text="Export approved only",variable=approved_only).pack(side="right")
+    for variable in values.values(): variable.trace_add("write",inputs_changed)
     table.bind("<<TreeviewSelect>>",selection)
     table.bind("<Double-1>",lambda e:preview())
-    table.bind("<Return>",lambda e:preview())
+    table.bind("<Return>",lambda e:(mark_selected("Approved",True),"break")[1])
+    table.bind("<space>",lambda e:(preview(),"break")[1])
+    table.bind("<Key-s>",lambda e:(mark_selected("Needs review"),"break")[1])
+    table.bind("<Control-z>",lambda e:(undo(),"break")[1])
+    table.bind("<Control-Shift-Z>",lambda e:(redo(),"break")[1])
+    root.bind("<Control-s>",lambda e:save_current())
     table.bind("<F2>",lambda e:edit_selected())
     canvas.bind("<Configure>",draw)
     canvas.bind("<Button-1>",select_canvas)
@@ -522,6 +763,7 @@ def gui():
     canvas.bind("<Button-4>",wheel)
     canvas.bind("<Button-5>",wheel)
     def close():
+        if not allow_replace(): return
         stop()
         try:
             save_settings({**{k:v.get() for k,v in values.items()},**locations})
