@@ -12,6 +12,7 @@ import wave
 
 from speech2audacity import read_script, rms_frames, estimate, write_labels
 from alignment import auto_fit, manual_fit, Review
+from audio_export import edit_region, export_wavs, preview_wav
 
 try:
     import winsound
@@ -88,6 +89,10 @@ def gui():
             winsound.PlaySound(None,0)
 
     def update_buttons():
+        selected = bool(state['data'] and table.selection())
+        edit_button.configure(state='normal' if selected else 'disabled')
+        reset_button.configure(state='normal' if state['data'] else 'disabled')
+        wav_button.configure(state='normal' if state['data'] and state['data']['audio'] else 'disabled')
         analyze_button.configure(state="disabled" if state["busy"] else "normal")
         export_button.configure(state="normal" if state["data"] else "disabled")
         preview_button.configure(state="normal" if winsound and state["data"] and
@@ -191,7 +196,7 @@ def gui():
                     summary=(f"{result.alternatives} candidate fits; selected {result.threshold:g} dBFS, "
                              f"{result.min_gap:g}s gap.")
                 data=dict(script=script,audio=audio,lines=lines,reviews=reviews,
-                          duration=duration,levels=levels,summary=summary)
+                          duration=duration,levels=levels,summary=summary,original_reviews=reviews)
                 results.put((generation,data,None))
             except Exception as exc:
                 results.put((generation,None,str(exc)))
@@ -223,19 +228,76 @@ def gui():
         try:
             stop()
             region=data["reviews"][int(selected[0])].region
-            with wave.open(str(data["audio"]),"rb") as source:
-                rate=source.getframerate()
-                start=min(source.getnframes(),max(0,round(region.start*rate)))
-                end=min(source.getnframes(),max(start,round(region.end*rate)))
-                source.setpos(start)
-                with wave.open(str(preview_path),"wb") as target:
-                    target.setnchannels(source.getnchannels())
-                    target.setsampwidth(source.getsampwidth())
-                    target.setframerate(rate)
-                    target.writeframes(source.readframes(end-start))
+            preview_wav(data["audio"],preview_path,region)
             winsound.PlaySound(str(preview_path),winsound.SND_FILENAME|winsound.SND_ASYNC)
         except (OSError,ValueError,RuntimeError,wave.Error) as exc:
             messagebox.showerror("Preview failed",str(exc))
+
+    def edit_selected():
+        data=state["data"]
+        selected=table.selection()
+        if not data or not selected: return
+        i=int(selected[0])
+        region=data["reviews"][i].region
+        stop()
+        dialog=tk.Toplevel(root)
+        dialog.title("Adjust region")
+        dialog.transient(root)
+        dialog.grab_set()
+        ttk.Label(dialog,text=data["lines"][i].text,wraplength=460,padding=10).grid(row=0,column=0,columnspan=2)
+        start=tk.StringVar(value=f"{region.start:.6f}")
+        end=tk.StringVar(value=f"{region.end:.6f}")
+        for row,(label,var) in enumerate((("Start (seconds)",start),("End (seconds)",end)),1):
+            ttk.Label(dialog,text=label).grid(row=row,column=0,padx=10,pady=5)
+            ttk.Entry(dialog,textvariable=var).grid(row=row,column=1,padx=10,pady=5)
+        def apply():
+            try:
+                updated=edit_region([r.region for r in data["reviews"]],i,
+                                    float(start.get()),float(end.get()),data["duration"])
+                reviews=list(data["reviews"])
+                reviews[i]=Review(updated[i],("Manually adjusted; verify by listening",))
+                data["reviews"]=tuple(reviews)
+                dialog.destroy()
+                refresh()
+                if table.exists(str(i)):
+                    table.selection_set(str(i))
+                    table.see(str(i))
+                status.set("Region adjusted. Listen to confirm before export.")
+            except ValueError as exc:
+                messagebox.showerror("Invalid boundary",str(exc),parent=dialog)
+        ttk.Button(dialog,text="Apply",command=apply).grid(row=3,column=1,padx=10,pady=10)
+        ttk.Button(dialog,text="Cancel",command=dialog.destroy).grid(row=3,column=0,padx=10,pady=10)
+        dialog.bind("<Return>",lambda event:apply())
+        dialog.bind("<Escape>",lambda event:dialog.destroy())
+
+    def reset_regions():
+        data=state["data"]
+        if data and messagebox.askyesno("Reset regions","Discard all manual boundary edits?"):
+            stop()
+            data["reviews"]=data["original_reviews"]
+            refresh()
+            status.set("Original analysis restored.")
+
+    def export_audio():
+        data=state["data"]
+        if not data or not data["audio"]: return
+        if not messagebox.askyesno("Export WAV files",
+            f"Export all {len(data['reviews'])} regions, including filtered and flagged rows? "
+            "Check the spoken content and boundaries first. Existing files will not be overwritten."):
+            return
+        folder=filedialog.askdirectory(title="Choose WAV output folder (preferably empty)")
+        if not folder: return
+        try:
+            stop()
+            root.config(cursor="watch")
+            root.update_idletasks()
+            paths=export_wavs(data["audio"],Path(folder),[r.region for r in data["reviews"]])
+            status.set(f"Exported {len(paths)} WAV files to {folder}")
+            messagebox.showinfo("Export complete",f"Created {len(paths)} WAV files.")
+        except (OSError,ValueError,wave.Error) as exc:
+            messagebox.showerror("WAV export failed",str(exc))
+        finally:
+            root.config(cursor="")
 
     def export():
         data=state["data"]
@@ -263,9 +325,17 @@ def gui():
     ttk.Checkbutton(controls,text="Flagged only",variable=flagged_only,command=refresh).pack(side="left",padx=8)
     export_button=ttk.Button(controls,text="Export labels…",command=export)
     export_button.pack(side="right")
+    wav_button=ttk.Button(controls,text="Export WAVs…",command=export_audio)
+    wav_button.pack(side="right",padx=6)
+    edit_button=ttk.Button(controls,text="Edit region…",command=edit_selected)
+    edit_button.pack(side="left",padx=3)
+    reset_button=ttk.Button(controls,text="Reset edits",command=reset_regions)
+    reset_button.pack(side="left",padx=3)
     for variable in values.values(): variable.trace_add("write",invalidate)
     table.bind("<<TreeviewSelect>>",selection)
     table.bind("<Double-1>",lambda e:preview())
+    table.bind("<Return>",lambda e:preview())
+    table.bind("<F2>",lambda e:edit_selected())
     canvas.bind("<Configure>",draw)
     canvas.bind("<Button-1>",select_canvas)
     def close():
