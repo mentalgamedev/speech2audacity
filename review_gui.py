@@ -6,6 +6,7 @@ import math
 import queue
 import tempfile
 import threading
+import time
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 import wave
@@ -15,6 +16,7 @@ from alignment import auto_fit, manual_fit, Review
 from audio_export import edit_region, export_wavs, preview_wav
 from timeline import View, drag_bounds, load_settings, save_settings
 from project import Snapshot, History, fingerprint, save_project, load_project, STATES
+from audio_tools import read_peaks, snap_time, ExportOptions, export_processed
 
 try:
     import winsound
@@ -66,10 +68,12 @@ def gui():
     controls.grid(row=1,column=0,sticky="ew")
     status=tk.StringVar(value="Select a script and recording, then Analyze.")
     results=queue.Queue()
-    playback={"timer":None,"sequence":False}
+    playback={"timer":None,"sequence":False,"cursor_timer":None,"started":None,"region":None,"loop":False}
     view=View.full(1)
     drag={"index":None,"edge":None,"original":None}
     locations={"output":saved.get("output","")}
+    snap_enabled=tk.BooleanVar(value=saved.get("snap","0")=="1")
+    export_preferences={k:saved.get(k,v) for k,v in (("mono","0"),("bits","0"),("fade","0"),("existing","fail"))}
 
     state={"generation":0,"busy":False,"data":None,"visible":[]}
     temp=tempfile.TemporaryDirectory(prefix="speech2audacity-")
@@ -117,6 +121,13 @@ def gui():
             root.after_cancel(playback["timer"])
             playback["timer"]=None
         playback["sequence"]=False
+        playback["loop"]=False
+        if playback["cursor_timer"] is not None:
+            root.after_cancel(playback["cursor_timer"])
+            playback["cursor_timer"]=None
+        playback["started"]=None
+        playback["region"]=None
+        canvas.delete("playhead")
         if winsound:
             winsound.PlaySound(None,0)
 
@@ -140,6 +151,7 @@ def gui():
         undo_button.configure(state="normal" if data and not state["busy"] and data["history"].undo_stack else "disabled")
         redo_button.configure(state="normal" if data and not state["busy"] and data["history"].redo_stack else "disabled")
         sequence_button.configure(state="normal" if winsound and selected and state["data"]["audio"] else "disabled")
+        loop_button.configure(state="normal" if winsound and selected and data["audio"] else "disabled")
         edit_button.configure(state='normal' if selected else 'disabled')
         reset_button.configure(state='normal' if data and not state['busy'] else 'disabled')
         wav_button.configure(state='normal' if data and data['audio'] and not state['busy'] else 'disabled')
@@ -187,18 +199,12 @@ def gui():
             if current().states[i]=="Missing": color="#79393a"
             if selected and selected[0]==str(i): color="#355fa3"
             canvas.create_rectangle(max(0,x1),4,min(width,x2),height-24,fill=color,outline="")
-        levels=data["levels"]
-        step=data["step"]
         middle=(height-20)/2
-        for x in range(width):
-            if not levels: break
-            left=view.at(x/width)
-            right=view.at((x+1)/width)
-            a=min(len(levels)-1,max(0,int(left/step)))
-            b=min(len(levels),max(a+1,math.ceil(right/step)))
-            peak=max(levels[a:b])
-            amp=max(0,min(1,(peak+65)/65))*(middle-5)
-            canvas.create_line(x,middle-amp,x,middle+amp,fill="#a9c5e0")
+        peaks=data.get("peaks")
+        canvas.create_line(0,middle,width,middle,fill="#526471")
+        if peaks:
+            for x,(lo,hi) in enumerate(peaks.columns(view.start,view.span,width)):
+                canvas.create_line(x,middle-hi*(middle-5),x,middle-lo*(middle-5),fill="#a9c5e0")
         # Selected region has visible, draggable boundary handles.
         if selected:
             r=data["reviews"][int(selected[0])].region
@@ -217,6 +223,24 @@ def gui():
             t+=tick
         horizontal.set(view.start/view.duration,(view.start+view.span)/view.duration)
         time_range.set(f"{view.start:.2f}–{view.start+view.span:.2f} s / {view.duration:.2f} s")
+        draw_playhead()
+
+    def draw_playhead():
+        canvas.delete("playhead")
+        region=playback["region"]
+        if region is None or playback["started"] is None: return
+        position=region.start+max(0,time.monotonic()-playback["started"])
+        position=min(region.end,position)
+        fraction=view.position(position)
+        if 0<=fraction<=1:
+            x=fraction*max(1,canvas.winfo_width())
+            canvas.create_line(x,0,x,canvas.winfo_height()-22,fill="#ff7272",width=2,tags="playhead")
+
+    def tick_playhead():
+        playback["cursor_timer"]=None
+        if playback["started"] is None: return
+        draw_playhead()
+        playback["cursor_timer"]=root.after(30,tick_playhead)
 
     def zoom(factor, fraction=.5):
         nonlocal view
@@ -446,7 +470,9 @@ def gui():
         update_buttons()
         def work():
             try:
-                results.put((generation,load_project(Path(p)),None))
+                data=load_project(Path(p))
+                data["peaks"]=read_peaks(data["audio"]) if data["audio"] else None
+                results.put((generation,data,None))
             except Exception as exc:
                 results.put((generation,None,str(exc)))
         threading.Thread(target=work,daemon=True).start()
@@ -493,8 +519,10 @@ def gui():
         i=drag["index"]
         if not data or i is None: return
         regions=[r.region for r in data["reviews"]]
-        start,end=drag_bounds(regions,i,drag["edge"],
-                              view.at(event.x/max(1,canvas.winfo_width())),data["duration"])
+        point=view.at(event.x/max(1,canvas.winfo_width()))
+        if snap_enabled.get() and not (event.state & 0x0001):
+            point=snap_time(point,data["levels"],data["step"],edge=drag["edge"])
+        start,end=drag_bounds(regions,i,drag["edge"],point,data["duration"])
         apply_region(i,start,end)
 
     def release_canvas(_event):
@@ -540,7 +568,8 @@ def gui():
                     summary=(f"{result.alternatives} candidate fits; selected {result.threshold:g} dBFS, "
                              f"{result.min_gap:g}s gap.")
                 original=Snapshot.initial(reviews)
-                data=dict(script=script,audio=audio,lines=lines,
+                peaks=read_peaks(audio) if audio else None
+                data=dict(script=script,audio=audio,lines=lines,peaks=peaks,
                           duration=duration,levels=levels,step=step,summary=summary,
                           original=original,history=History(original),saved_snapshot=original,
                           project_path=None,inputs=snapshot,hashes=hashes)
@@ -585,16 +614,35 @@ def gui():
             winsound.PlaySound(None,0)
             preview_wav(data["audio"],preview_path,region)
             winsound.PlaySound(str(preview_path),winsound.SND_FILENAME|winsound.SND_ASYNC|winsound.SND_NODEFAULT)
+            if playback["cursor_timer"] is not None:
+                root.after_cancel(playback["cursor_timer"])
+            playback["region"]=region
+            playback["started"]=time.monotonic()
+            tick_playhead()
             if table.exists(str(i)):
                 table.selection_set(str(i))
                 table.see(str(i))
-            if playback["sequence"]:
-                # Allow a small gap between successive clips.
-                playback["timer"]=root.after(max(1,math.ceil((region.end-region.start+.18)*1000)),
-                                             lambda: advance(i))
+            playback["timer"]=root.after(max(1,math.ceil((region.end-region.start+.15)*1000)),
+                                         lambda: finish_clip(i))
         except (OSError,ValueError,RuntimeError,wave.Error) as exc:
             stop()
             messagebox.showerror("Preview failed",str(exc))
+
+    def finish_clip(i):
+        playback["timer"]=None
+        if playback["loop"]:
+            play_index(i)
+        elif playback["sequence"]:
+            advance(i)
+        else:
+            stop()
+
+    def loop_selected():
+        selected=table.selection()
+        if selected:
+            stop()
+            playback["loop"]=True
+            play_index(int(selected[0]))
 
     def advance(i):
         playback["timer"]=None
@@ -655,31 +703,60 @@ def gui():
 
     def export_audio():
         data=state["data"]
-        if not data or not data["audio"]: return
+        if not data or not data["audio"] or state["busy"]: return
         regions=current().export_regions(data["lines"],approved_only.get())
         if not regions:
             messagebox.showinfo("Nothing to export","No recordings match the export selection.")
             return
-        if not messagebox.askyesno("Export WAV files",
-            f"Export {len(regions)} {'approved' if approved_only.get() else 'non-missing'} recordings? "
-            "Existing files will not be overwritten. Check the spoken content first."):
-            return
-        folder=filedialog.askdirectory(title="Choose WAV output folder (preferably empty)",initialdir=locations["output"] or str(data["audio"].parent))
-        if not folder: return
-        try:
-            stop()
-            root.config(cursor="watch")
-            root.update_idletasks()
-            if fingerprint(data["audio"])!=data["hashes"]["audio"] or fingerprint(data["script"])!=data["hashes"]["script"]:
-                raise ValueError("Source files changed. Reanalyze before export.")
-            paths=export_wavs(data["audio"],Path(folder),regions)
-            locations["output"]=folder
-            status.set(f"Exported {len(paths)} WAV files to {folder}")
-            messagebox.showinfo("Export complete",f"Created {len(paths)} WAV files.")
-        except (OSError,ValueError,wave.Error) as exc:
-            messagebox.showerror("WAV export failed",str(exc))
-        finally:
-            root.config(cursor="")
+        stop()
+        dialog=tk.Toplevel(root)
+        dialog.title("WAV export options")
+        dialog.transient(root)
+        dialog.grab_set()
+        ttk.Label(dialog,text=f"{len(regions)} recordings · source sample rate preserved",padding=10).grid(row=0,column=0,columnspan=2)
+        mono=tk.BooleanVar(value=export_preferences["mono"]=="1")
+        bits=tk.StringVar(value=export_preferences["bits"])
+        fade=tk.StringVar(value=export_preferences["fade"])
+        existing=tk.StringVar(value="fail")
+        ttk.Checkbutton(dialog,text="Convert to mono (average channels)",variable=mono).grid(row=1,column=0,columnspan=2,sticky="w",padx=10)
+        ttk.Label(dialog,text="Bit depth (0 = preserve)").grid(row=2,column=0,padx=10,pady=4,sticky="w")
+        ttk.Combobox(dialog,textvariable=bits,values=("0","16","24","32"),state="readonly",width=12).grid(row=2,column=1,padx=10,pady=4)
+        ttk.Label(dialog,text="Fade in/out (ms each)").grid(row=3,column=0,padx=10,pady=4,sticky="w")
+        ttk.Entry(dialog,textvariable=fade,width=14).grid(row=3,column=1,padx=10,pady=4)
+        ttk.Label(dialog,text="Existing files").grid(row=4,column=0,padx=10,pady=4,sticky="w")
+        ttk.Combobox(dialog,textvariable=existing,values=("fail","skip","replace"),state="readonly",width=12).grid(row=4,column=1,padx=10,pady=4)
+        ttk.Label(dialog,text="Preserve bit depth, stereo and 0 ms fade for lossless extraction. Replace overwrites existing WAVs.",wraplength=390,padding=10).grid(row=5,column=0,columnspan=2)
+        def run():
+            try:
+                options=ExportOptions(mono.get(),int(bits.get()),float(fade.get()),existing.get())
+            except ValueError as exc:
+                messagebox.showerror("Invalid export settings",str(exc),parent=dialog)
+                return
+            folder=filedialog.askdirectory(parent=dialog,title="Choose WAV output folder",initialdir=locations["output"] or str(data["audio"].parent))
+            if not folder: return
+            if options.existing=="replace" and not messagebox.askyesno("Replace recordings",
+                    "Existing matching WAV files will be overwritten without keeping backups. Continue?",parent=dialog):
+                return
+            if not messagebox.askyesno("Verify recordings","Export proposed recordings? Confirm the spoken content and boundaries first.",parent=dialog):
+                return
+            dialog.destroy()
+            export_preferences.update(mono="1" if options.mono else "0",bits=str(options.bits),
+                                      fade=str(options.fade_ms),existing=options.existing)
+            try:
+                root.config(cursor="watch")
+                root.update_idletasks()
+                if fingerprint(data["audio"])!=data["hashes"]["audio"] or fingerprint(data["script"])!=data["hashes"]["script"]:
+                    raise ValueError("Source files changed. Reanalyze before export.")
+                result=export_processed(data["audio"],Path(folder),regions,options)
+                locations["output"]=folder
+                status.set(f"Exported {len(result.written)} WAV files ({len(result.replaced)} replaced); {len(result.skipped)} skipped.")
+                messagebox.showinfo("Export complete",status.get())
+            except (OSError,ValueError,RuntimeError,wave.Error) as exc:
+                messagebox.showerror("WAV export failed",str(exc))
+            finally:
+                root.config(cursor="")
+        ttk.Button(dialog,text="Export…",command=run).grid(row=6,column=1,padx=10,pady=10)
+        ttk.Button(dialog,text="Cancel",command=dialog.destroy).grid(row=6,column=0,padx=10,pady=10)
 
     def export():
         data=state["data"]
@@ -713,6 +790,8 @@ def gui():
     preview_button.pack(side="left",padx=6)
     sequence_button=ttk.Button(controls,text="Play onward",command=play_sequence)
     sequence_button.pack(side="left")
+    loop_button=ttk.Button(controls,text="Loop selected",command=loop_selected)
+    loop_button.pack(side="left",padx=3)
     ttk.Button(controls,text="Stop",command=stop).pack(side="left",padx=3)
     ttk.Checkbutton(controls,text="Flagged only",variable=flagged_only,command=lambda:(stop(),refresh())).pack(side="left",padx=8)
     export_button=ttk.Button(controls,text="Export labels…",command=export)
@@ -727,6 +806,7 @@ def gui():
     ttk.Button(navigation,text="Zoom −",command=lambda:zoom(.5)).pack(side="left",padx=3)
     ttk.Button(navigation,text="Fit all",command=full_view).pack(side="left",padx=3)
     ttk.Button(navigation,text="Focus selected",command=focus_region).pack(side="left",padx=3)
+    ttk.Checkbutton(navigation,text="Snap to silence",variable=snap_enabled).pack(side="left",padx=3)
     horizontal.configure(command=scroll_view)
     open_button=ttk.Button(project_bar,text="Open project…",command=open_project)
     open_button.pack(side="left")
@@ -749,7 +829,10 @@ def gui():
     table.bind("<<TreeviewSelect>>",selection)
     table.bind("<Double-1>",lambda e:preview())
     table.bind("<Return>",lambda e:(mark_selected("Approved",True),"break")[1])
-    table.bind("<space>",lambda e:(preview(),"break")[1])
+    def toggle_playback():
+        if playback["started"] is not None: stop()
+        else: preview()
+    table.bind("<space>",lambda e:(toggle_playback(),"break")[1])
     table.bind("<Key-s>",lambda e:(mark_selected("Needs review"),"break")[1])
     table.bind("<Control-z>",lambda e:(undo(),"break")[1])
     table.bind("<Control-Shift-Z>",lambda e:(redo(),"break")[1])
@@ -766,7 +849,8 @@ def gui():
         if not allow_replace(): return
         stop()
         try:
-            save_settings({**{k:v.get() for k,v in values.items()},**locations})
+            save_settings({**{k:v.get() for k,v in values.items()},**locations,**export_preferences,
+                           "snap":"1" if snap_enabled.get() else "0"})
         except OSError as exc:
             messagebox.showwarning("Settings not saved",str(exc),parent=root)
         temp.cleanup()
