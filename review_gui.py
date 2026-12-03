@@ -835,9 +835,21 @@ def gui():
         from production_gui import show_production
         stop()
         show_production(root,values["script"].get(),locations["output"])
+    def recognition_manager():
+        data=state["data"]
+        if state["busy"] or not data or not data["audio"]:
+            messagebox.showinfo("Recording required","Analyze a WAV recording or open a saved project first.",parent=root)
+            return
+        from recognition_gui import show_recognition
+        stop()
+        show_recognition(root,data,current,
+                         lambda a,b:commit(current().swap(a,b),a),
+                         lambda i:commit(current().mark(i,"Needs review"),i),
+                         selected_index())
     menu=tk.Menu(root)
     tools_menu=tk.Menu(menu,tearoff=False)
     tools_menu.add_command(label="Production manager…",command=production_manager)
+    tools_menu.add_command(label="Local speech verification…",command=recognition_manager)
     menu.add_cascade(label="Tools",menu=tools_menu)
     root.configure(menu=menu)
     ttk.Checkbutton(project_bar,text="Export approved only",variable=approved_only).pack(side="right")

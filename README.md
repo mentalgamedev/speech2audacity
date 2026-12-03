@@ -1,6 +1,6 @@
 # speech2audacity
 
-A local voice-over production tool: align Adventure Creator HTML script sheets to recorded speech, review/edit regions, and export individual WAV files or Audacity labels. No cloud services, speech recognition or third-party Python packages.
+A local voice-over production tool: align Adventure Creator HTML script sheets to recorded speech, review/edit regions, and export individual WAV files or Audacity labels. No cloud services or mandatory third-party Python packages. Optional local speech recognition is available.
 
 ## Quick start (Windows)
 
@@ -50,6 +50,23 @@ Subfolder scanning is optional and nested matches are deliberately flagged becau
 
 Filter by character, status or search text. Export a full CSV inventory and orphan list. **Create recording batches** generates HTML sheets containing only Missing dialogue for the selected character/search, optionally separated by character, with 1–400 lines per sheet (100 by default). These sheets preserve exact IDs, filename stems and source order within each batch and can be opened directly in the existing alignment editor. Existing batch/report files are never overwritten. Check/Duplicate rows are excluded from missing-only batches. Keep generated sheets and reports outside the public repository. Multiple sessions can be represented by individual batch HTML and .s2a projects; the dashboard is regenerated from disk rather than maintaining a second approval database.
 
+## Optional local speech verification (v0.9)
+
+The source application can optionally use faster-whisper to transcribe individual audio slots and compare recognized text against the expected script. The default installation and all existing features still work without it. No audio or script text is sent to a service, and expected dialogue is not supplied as a recognition prompt.
+
+One-time setup (PowerShell, internet needed only for installation/model download):
+
+    py -m pip install -r requirements-recognition.txt
+    py -c "from huggingface_hub import snapshot_download; snapshot_download('Systran/faster-whisper-small.en', local_dir='models/small.en')"
+
+Then launch the source application, analyze a recording, and open **Tools > Local speech verification**. Choose the downloaded local model folder (containing model.bin, config.json and tokenizer.json), CPU and language en. CPU int8 is the portable default; CUDA float16 is optional and requires compatible NVIDIA libraries. For multilingual speech, choose a multilingual faster-whisper model instead. The backend accepts only local model directories and uses local_files_only=True. The standalone executable is not currently packaged with the optional recognition dependencies.
+
+Verify all unapproved regions, all non-missing regions, or the selected region and nearby slots. The dialog shows the expected text, recognized text, heuristic similarity (not a calibrated probability), and possible reciprocal swaps within eight slots. Ambiguous, duplicate or one-sided matches do not trigger swap suggestions. Approved and missing slots are never swap candidates. A suggested swap requires explicit confirmation, resets both approvals and remains undoable in the main editor. You can mark findings as Needs review. No recording is automatically approved, renamed or exported.
+
+Recognition is per-region and may be slow. Cancellation is cooperative between clips; model loading and individual transcriptions must finish first. Transcripts are temporary in-memory review evidence, not saved in .s2a project files. Names, invented terms, nonverbal sounds, accents and short utterances may be misrecognized. Listen to the original recording before approving any line. Neither the core alignment nor ASR detects arbitrary missing/extra takes reliably yet.
+
+Backend documentation: https://github.com/SYSTRAN/faster-whisper
+
 ## Standalone Windows build
 
 The Windows build workflow can be run manually from GitHub Actions, or on a version tag. Download the resulting artifact and extract it, then launch speech2audacity.exe. Python is not needed on the target machine. The executable is unsigned; Windows may show a SmartScreen warning. The source launcher remains available.
@@ -66,7 +83,7 @@ The default output is script_labels.txt beside the script. Existing files are pr
 
 ## Alignment and limitations
 
-Automatic mode (the GUI and CLI default) estimates thresholds from the recording, evaluates up to eight distinct threshold/gap configurations, and ranks ordered segmentations using expected line lengths, missed audible frames and boundary quietness. Manual mode remains available (CLI: provide --threshold or --min-gap). The review interface shows duration anomalies, alternative boundaries and other heuristic flags. These flags are NOT calibrated confidence or verification of spoken words. No flags does not mean a match is correct. The editable region timeline displays signed minimum/maximum PCM peaks from short cached sample blocks (combined channels); it is not a sample-accurate editor. In-app audio preview is currently Windows-only; use Audacity to listen on other platforms. It does not recognize words. The WAV must contain one take per line in script order (or filtered character order), without overlapping speech. Missing/repeated takes can misassign all subsequent labels even if the count is right. Always listen and verify. The tool refuses to guess when there are too few candidate gaps. Try shorter minimum silence, a higher threshold (e.g. -30), or estimated labels. A lower threshold helps retain quiet speech. Long pauses between lines improve results.
+Automatic mode (the GUI and CLI default) estimates thresholds from the recording, evaluates up to eight distinct threshold/gap configurations, and ranks ordered segmentations using expected line lengths, missed audible frames and boundary quietness. Manual mode remains available (CLI: provide --threshold or --min-gap). The review interface shows duration anomalies, alternative boundaries and other heuristic flags. These flags are NOT calibrated confidence or verification of spoken words. No flags does not mean a match is correct. The editable region timeline displays signed minimum/maximum PCM peaks from short cached sample blocks (combined channels); it is not a sample-accurate editor. In-app audio preview is currently Windows-only; use Audacity to listen on other platforms. The deterministic alignment itself does not recognize words; the optional local speech verifier is separate. The WAV must contain one take per line in script order (or filtered character order), without overlapping speech. Missing/repeated takes can misassign all subsequent labels even if the count is right. Always listen and verify. The tool refuses to guess when there are too few candidate gaps. Try shorter minimum silence, a higher threshold (e.g. -30), or estimated labels. A lower threshold helps retain quiet speech. Long pauses between lines improve results.
 
 Use integer PCM WAV (16 or 24 bit recommended; Python 3.12+ supports extensible PCM). Float WAV is not supported. The tool never edits the recording. Direct WAV export defaults to preserving sample rate, channel count and integer PCM bit depth. Optional mono conversion, bit-depth conversion and fades are described below. It does not normalize, resample, or copy ancillary WAV metadata. Use a separate output folder and verify the speech content before importing the files into your game. It preserves filename spaces and script order and rejects duplicate names.
 

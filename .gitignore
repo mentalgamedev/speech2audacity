@@ -237,3 +237,6 @@ __marimo__/
 # Private production manager outputs
 recording_batch_*.html
 voiceover_inventory*.csv
+
+# Local recognition model weights
+/models/
