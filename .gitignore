@@ -240,3 +240,5 @@ voiceover_inventory*.csv
 
 # Local recognition model weights
 /models/
+
+*.s2a.bak

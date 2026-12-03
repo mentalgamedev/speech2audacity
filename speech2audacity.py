@@ -293,4 +293,12 @@ def main():
 if __name__ == "__main__":
     import sys
     sys.modules["speech2audacity"] = sys.modules[__name__]
-    main()
+    if "--smoke-test" in sys.argv:
+        import tkinter as tk
+        import review_gui, production_gui, recognition_gui
+        root = tk.Tk()
+        root.withdraw()
+        root.update_idletasks()
+        root.destroy()
+    else:
+        main()

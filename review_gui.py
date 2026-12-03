@@ -14,8 +14,8 @@ import wave
 from speech2audacity import read_script, rms_frames, estimate, write_labels
 from alignment import auto_fit, manual_fit, Review
 from audio_export import edit_region, export_wavs, preview_wav
-from timeline import View, drag_bounds, load_settings, save_settings
-from project import Snapshot, History, fingerprint, save_project, load_project, STATES
+from timeline import View, drag_bounds, load_settings, save_settings, settings_path
+from project import Snapshot, History, fingerprint, save_project, load_project, STATES, valid_evidence, project_inputs
 from audio_tools import read_peaks, snap_time, ExportOptions, export_processed
 
 try:
@@ -26,7 +26,7 @@ except ImportError:
 
 def gui():
     root = tk.Tk()
-    root.title("speech2audacity — alignment review")
+    root.title("speech2audacity 1.0 — alignment review")
     root.geometry("1240x850")
     root.minsize(900,600)
     root.columnconfigure(0, weight=1)
@@ -302,15 +302,19 @@ def gui():
         if table.exists(str(i)):
             table.item(str(i),values=row_values(i),tags=row_tag(i))
 
+    def dirty(data):
+        return (data.get("recovered",False) or current()!=data["saved_snapshot"] or
+                valid_evidence(data.get("recognition",{}),current())!=data.get("saved_recognition",{}))
+
     def update_summary():
         data=state["data"]
         if not data: return
         snap=current()
         approved=snap.states.count("Approved")
         missing=snap.states.count("Missing")
-        dirty=" *unsaved*" if snap!=data["saved_snapshot"] else ""
+        unsaved=" *unsaved*" if dirty(data) else ""
         name=data["project_path"].name if data["project_path"] else data["script"].name
-        status.set(f"{name}{dirty} · {approved}/{len(snap.slots)} approved · {missing} missing · "
+        status.set(f"{name}{unsaved} · {approved}/{len(snap.slots)} approved · {missing} missing · "
                    f"{len(data['suggestions'])//2} possible swaps. Words not verified automatically.")
 
     def refresh(keep=None):
@@ -442,9 +446,12 @@ def gui():
             if not p: return False
             target=Path(p)
         try:
-            save_project(target,data,current(),locations["output"])
+            if target.resolve()==recovery_path.resolve(): raise ValueError("Choose a project path outside the automatic recovery file.")
+            save_project(target,data,current(),locations["output"],backup=True)
             data["project_path"]=target
             data["saved_snapshot"]=current()
+            data["saved_recognition"]=valid_evidence(data.get("recognition",{}),current())
+            data["recovered"]=False
             update_summary()
             return True
         except (OSError,ValueError) as exc:
@@ -453,15 +460,36 @@ def gui():
 
     def allow_replace():
         data=state["data"]
-        if not data or current()==data["saved_snapshot"]: return True
+        if not data or not dirty(data): return True
         answer=messagebox.askyesnocancel("Unsaved changes","Save project changes before continuing?")
         if answer is None: return False
         return save_current() if answer else True
 
-    def open_project():
+    recovery_path=settings_path().with_name("recovery.s2a")
+    last_recovery=None
+
+    def open_project(relocate=False,recover=False):
         if state["busy"] or not allow_replace(): return
-        p=filedialog.askopenfilename(filetypes=[("speech2audacity project","*.s2a")])
-        if not p: return
+        if recover:
+            if not recovery_path.is_file():
+                messagebox.showinfo("No recovery","No automatic recovery file exists.",parent=root)
+                return
+            p=str(recovery_path)
+        else:
+            p=filedialog.askopenfilename(filetypes=[("speech2audacity project","*.s2a *.bak")])
+            if not p: return
+        overrides={}
+        if relocate:
+            try:
+                inputs=project_inputs(p)
+                for key,types in (("script",[("HTML","*.html *.htm")]),("audio",[("WAV","*.wav")])):
+                    if inputs.get(key):
+                        chosen=filedialog.askopenfilename(parent=root,title=f"Locate unchanged {key} source",filetypes=types)
+                        if not chosen:return
+                        overrides[key]=chosen
+            except (OSError,ValueError,TypeError) as exc:
+                messagebox.showerror("Could not read project",str(exc),parent=root)
+                return
         stop()
         state["generation"]+=1
         generation=state["generation"]
@@ -470,12 +498,31 @@ def gui():
         update_buttons()
         def work():
             try:
-                data=load_project(Path(p))
+                data=load_project(Path(p),overrides)
                 data["peaks"]=read_peaks(data["audio"]) if data["audio"] else None
+                if overrides: data["recovered"]=True
+                if recover or Path(p).suffix==".bak" or Path(p).resolve()==recovery_path.resolve():
+                    data["project_path"]=None
+                    data["recovered"]=True
                 results.put((generation,data,None))
             except Exception as exc:
                 results.put((generation,None,str(exc)))
         threading.Thread(target=work,daemon=True).start()
+
+    def autosave():
+        nonlocal last_recovery
+        data=state["data"]
+        if data and not state["busy"] and drag["index"] is None and dirty(data):
+            evidence=valid_evidence(data.get("recognition",{}),current())
+            key=(id(data),current(),evidence,locations["output"])
+            if key!=last_recovery:
+                try:
+                    recovery_path.parent.mkdir(parents=True,exist_ok=True)
+                    save_project(recovery_path,data,current(),locations["output"])
+                    last_recovery=key
+                except (OSError,ValueError) as exc:
+                    status.set("Automatic recovery save failed: "+str(exc))
+        root.after(30000,autosave)
 
     def selection(_event=None):
         nonlocal view
@@ -845,12 +892,30 @@ def gui():
         show_recognition(root,data,current,
                          lambda a,b:commit(current().swap(a,b),a),
                          lambda i:commit(current().mark(i,"Needs review"),i),
-                         selected_index())
+                         selected_index(),on_change=update_summary)
     menu=tk.Menu(root)
+    file_menu=tk.Menu(menu,tearoff=False)
+    file_menu.add_command(label="Open project…",command=open_project)
+    file_menu.add_command(label="Open with relocated sources…",command=lambda:open_project(relocate=True))
+    file_menu.add_command(label="Save project",command=save_current,accelerator="Ctrl+S")
+    file_menu.add_command(label="Open last recovery…",command=lambda:open_project(recover=True))
+    file_menu.add_separator()
+    file_menu.add_command(label="Exit",command=lambda:close())
+    menu.add_cascade(label="File",menu=file_menu)
+    edit_menu=tk.Menu(menu,tearoff=False)
+    edit_menu.add_command(label="Undo",command=undo)
+    edit_menu.add_command(label="Redo",command=redo)
+    edit_menu.add_command(label="Swap assignment…",command=swap_selected)
+    edit_menu.add_command(label="Review status…",command=mark_selected)
+    menu.add_cascade(label="Edit",menu=edit_menu)
     tools_menu=tk.Menu(menu,tearoff=False)
     tools_menu.add_command(label="Production manager…",command=production_manager)
     tools_menu.add_command(label="Local speech verification…",command=recognition_manager)
     menu.add_cascade(label="Tools",menu=tools_menu)
+    help_menu=tk.Menu(menu,tearoff=False)
+    help_menu.add_command(label="Quick guide",command=lambda:messagebox.showinfo("Quick guide","Analyze an HTML + WAV pair. Space previews; Enter approves and advances. Drag yellow handles or F2 to edit. Save projects with Ctrl+S. Export approved WAVs. Tools contains production and speech verification.",parent=root))
+    help_menu.add_command(label="About",command=lambda:messagebox.showinfo("About","speech2audacity 1.0 release candidate\nLocal voice-over production · MIT license",parent=root))
+    menu.add_cascade(label="Help",menu=help_menu)
     root.configure(menu=menu)
     ttk.Checkbutton(project_bar,text="Export approved only",variable=approved_only).pack(side="right")
     for variable in values.values(): variable.trace_add("write",inputs_changed)
@@ -886,4 +951,5 @@ def gui():
     root.protocol("WM_DELETE_WINDOW",close)
     update_buttons()
     root.after(100,poll)
+    root.after(30000,autosave)
     root.mainloop()

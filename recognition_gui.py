@@ -8,11 +8,11 @@ import tkinter as tk
 from tkinter import filedialog,messagebox,ttk
 
 from recognition import LocalWhisper, compare, transcribe_slots
-from project import fingerprint
+from project import fingerprint, valid_evidence, store_transcripts
 from timeline import load_settings,save_settings,settings_path
 
 
-def show_recognition(parent,data,get_snapshot,apply_swap,mark_review,selected_index=None):
+def show_recognition(parent,data,get_snapshot,apply_swap,mark_review,selected_index=None,on_change=None):
     window=tk.Toplevel(parent)
     window.title("speech2audacity — Local speech verification")
     window.geometry("1100x710")
@@ -170,6 +170,9 @@ def show_recognition(parent,data,get_snapshot,apply_swap,mark_review,selected_in
                         if not state["source_verified"]:
                             status.set("Review changed; run verification again.")
                         else:
+                            data["recognition"]=store_transcripts(data.get("recognition",{}),get_snapshot(),a)
+                            state["transcripts"]={int(k):v["text"] for k,v in data["recognition"].items()}
+                            if on_change: on_change()
                             refresh()
                             if b:status.set(status.get()+" Cancelled; partial results retained.")
                     buttons()
@@ -221,6 +224,13 @@ def show_recognition(parent,data,get_snapshot,apply_swap,mark_review,selected_in
     ttk.Button(controls,text="Close",command=close).pack(side="right")
     table.bind("<<TreeviewSelect>>",show_detail)
     window.protocol("WM_DELETE_WINDOW",close)
+    previous=valid_evidence(data.get("recognition",{}),get_snapshot())
+    if previous:
+        state["snapshot"]=get_snapshot()
+        state["transcripts"]={int(k):v["text"] for k,v in previous.items()}
+        # Saved evidence is viewable; require a fresh run before applying suggestions.
+        refresh()
+        status.set(status.get()+" Saved evidence; verify again before applying corrections.")
     buttons()
     window.after(100,poll)
     return window

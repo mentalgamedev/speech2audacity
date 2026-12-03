@@ -2,6 +2,7 @@ name: Windows executable
 on:
   workflow_dispatch:
   push:
+    branches: [main]
     tags: ['v*']
 permissions:
   contents: read
@@ -14,10 +15,26 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m unittest -v
-      - run: python -m pip install pyinstaller
+      - run: python -m pip install "pyinstaller>=6.11,<7"
       - run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name speech2audacity speech2audacity.py
+      - name: Smoke test frozen application
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath ".\dist\speech2audacity.exe" -ArgumentList "--smoke-test" -PassThru
+          if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "Executable smoke test timed out" }
+          if ($p.ExitCode -ne 0) { throw "Executable smoke test failed: $($p.ExitCode)" }
+      - name: Package documentation and checksum
+        shell: pwsh
+        run: |
+          Copy-Item README.md,USER_GUIDE.md,LICENSE dist/
+          (Get-FileHash dist/speech2audacity.exe -Algorithm SHA256).Hash | Set-Content dist/SHA256.txt
       - uses: actions/upload-artifact@v4
         with:
           name: speech2audacity-windows
-          path: dist/speech2audacity.exe
+          path: |
+            dist/speech2audacity.exe
+            dist/README.md
+            dist/USER_GUIDE.md
+            dist/LICENSE
+            dist/SHA256.txt
           if-no-files-found: error

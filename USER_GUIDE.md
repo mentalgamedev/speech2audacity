@@ -1,0 +1,28 @@
+# speech2audacity — User guide (1.0 release candidate)
+
+## First session
+1. Export an Adventure Creator HTML script sheet. Record exactly one take per line in sheet order, with clear pauses. A session can contain several characters. Bounce a single integer PCM WAV (16 or 24 bit; 48 kHz mono is a practical starting point).
+2. Open the source application with run_windows.bat (Python 3.12+), or extract the Windows build artifact and launch the executable. Select the HTML and WAV; leave Automatic mode selected and click Analyze.
+3. Listen to every line. The alignment is a proposal, not proof of correct dialogue. Select a row; Space plays/stops, Enter approves and plays the next visible row. F2 edits exact boundaries. S marks Needs review. Loop selected repeats a clip.
+4. Zoom with the wheel; Focus selected shows the selected region. Drag yellow handles to trim; Snap to silence is optional and Shift temporarily bypasses it. Swap assignment changes the filename/dialogue, not the audio order. Ctrl+Z and Ctrl+Shift+Z undo/redo while the table has focus.
+5. Save a .s2a project using Ctrl+S. Export WAVs defaults to approved lines only, with source sample rate, channels and depth preserved and no fades. Choose a separate folder first. Copy verified files into the correct AC Resources/Speech folder, keeping the exact expected filenames. Unity handles import. Alternatively export Audacity labels for further editing.
+
+## Projects and recovery
+The project references the original HTML and WAV, and stores timing, assignments, states, and recognized text when available. It does not copy audio. Explicit saves keep the previous version as .s2a.bak. Every 30 seconds the app attempts an automatic recovery save if the active review has unsaved changes. File > Open last recovery opens the most recent recovery as an unsaved project; it can be older than the last manual save. Only one recovery file per local user is retained. Recovery is not a substitute for saving. File > Open project can open a backup; saving will prompt for a new filename.
+
+Move the project and source files together to preserve relative paths. If the source paths are no longer valid, File > Open with relocated sources lets you select the original files. SHA-256 fingerprints must match; a new recording or changed script needs reanalysis. Save the relocated project to retain its new paths. Export destination paths may also need updating after a move.
+
+## Production manager
+Tools > Production manager scans the full script and speech directory for the chosen language. Present means a single matching readable nonempty PCM WAV, not approved dialogue. Check and Duplicate require manual inspection; Orphan means not in the supplied script (never a deletion instruction). Filter by character and search, generate missing-only HTML batches of 1–400 lines, or export the CSV inventory. Refresh after importing new recordings. Never commit proprietary scripts, reports, projects or audio to the public repository.
+
+## Optional speech verification
+Follow the README to install faster-whisper and a local model for the source application. Tools > Local speech verification displays recognized words, similarity and conservative reciprocal swaps. This never approves recordings. Confirm a swap and listen again. Recognized text is saved with the project and bound to original slot boundaries; changed boundaries invalidate evidence. Reopened evidence is read-only until reverified. Recognition is not bundled into the standalone core executable.
+
+## Troubleshooting
+- Too few gaps: try a shorter minimum gap, a higher dB threshold, or record with more silence. Estimate mode is not actual detection.
+- Wrong order: listen to both clips and swap assignments if appropriate. Missing or extra takes may shift the entire alignment; re-record or correct the source when needed.
+- Audio format error: bounce integer PCM WAV; float WAV is unsupported.
+- No files to export: approve lines first, or explicitly disable approved-only export for an unreviewed Audacity workflow.
+- Existing files: default is Fail; Skip preserves matches, Replace overwrites after confirmation and makes no audio backups.
+- Source changed: restore the original or reanalyze. Never bypass source verification.
+- Executable warnings: unsigned builds may trigger SmartScreen; verify provenance and SHA-256. Source launcher remains available.

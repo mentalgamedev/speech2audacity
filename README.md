@@ -1,5 +1,7 @@
 # speech2audacity
 
+**1.0 release candidate** · [User guide](USER_GUIDE.md)
+
 A local voice-over production tool: align Adventure Creator HTML script sheets to recorded speech, review/edit regions, and export individual WAV files or Audacity labels. No cloud services or mandatory third-party Python packages. Optional local speech recognition is available.
 
 ## Quick start (Windows)
@@ -28,7 +30,7 @@ The table is in recording order, not necessarily script order. Select a row and 
 
 Use **Approve & next** (Enter) to approve a line and play the next visible row on Windows. **Review status** sets Unreviewed, Approved, Needs review or Missing. S flags a line; Space previews it. Missing retains the slot but excludes it from both exports; it does not detect or remove extra takes. The **Export approved only** checkbox applies to both GUI export formats and turns on whenever you analyze a recording or open a project. Before writing any files, the GUI shows how many lines will export, how many still need approval, and how many are marked missing. Turn the checkbox off only if you intend to export unapproved lines, for example to review estimated labels in Audacity; missing lines are always excluded. Ctrl+Z and Ctrl+Shift+Z undo/redo when the table has focus. Boundary drags count as one undo step. Reset edits restores the original analysis including assignments and review states.
 
-**Save project** (Ctrl+S) writes a .s2a JSON file referencing the original HTML and WAV by absolute path, with SHA-256 source fingerprints, regions, assignments, review states, and export directory. **Open project** restores the saved state without repeating alignment. The source files must remain available and unchanged. Undo history is session-only. Input-field edits do not change the active project until Analyze succeeds; exports use the active project sources. Do not commit .s2a files containing private paths.
+**Save project** (Ctrl+S) writes a .s2a JSON file referencing the original HTML and WAV by absolute path, with SHA-256 source fingerprints, regions, assignments, review states, and export directory. **Open project** restores the saved state without repeating alignment. The source files must remain available and unchanged. Relative paths support moving projects together with their sources; File > Open with relocated sources accepts only hash-identical replacements. Explicit saves retain one .s2a.bak previous version, and unsaved review changes are periodically written to a single local recovery file (File > Open last recovery). Undo history is session-only. Input-field edits do not change the active project until Analyze succeeds; exports use the active project sources. Do not commit .s2a files containing private paths.
 
 ## Audio controls and export
 
@@ -63,13 +65,13 @@ Then launch the source application, analyze a recording, and open **Tools > Loca
 
 Verify all unapproved regions, all non-missing regions, or the selected region and nearby slots. The dialog shows the expected text, recognized text, heuristic similarity (not a calibrated probability), and possible reciprocal swaps within eight slots. Ambiguous, duplicate or one-sided matches do not trigger swap suggestions. Approved and missing slots are never swap candidates. A suggested swap requires explicit confirmation, resets both approvals and remains undoable in the main editor. You can mark findings as Needs review. No recording is automatically approved, renamed or exported.
 
-Recognition is per-region and may be slow. Cancellation is cooperative between clips; model loading and individual transcriptions must finish first. Transcripts are temporary in-memory review evidence, not saved in .s2a project files. Names, invented terms, nonverbal sounds, accents and short utterances may be misrecognized. Listen to the original recording before approving any line. Neither the core alignment nor ASR detects arbitrary missing/extra takes reliably yet.
+Recognition is per-region and may be slow. Cancellation is cooperative between clips; model loading and individual transcriptions must finish first. Transcripts are saved in .s2a projects, tied to the exact audio slot bounds. Changed boundaries invalidate stale evidence; reopened evidence is read-only until a fresh verification run. Names, invented terms, nonverbal sounds, accents and short utterances may be misrecognized. Listen to the original recording before approving any line. Neither the core alignment nor ASR detects arbitrary missing/extra takes reliably yet.
 
 Backend documentation: https://github.com/SYSTRAN/faster-whisper
 
 ## Standalone Windows build
 
-The Windows build workflow can be run manually from GitHub Actions, or on a version tag. Download the resulting artifact and extract it, then launch speech2audacity.exe. Python is not needed on the target machine. The executable is unsigned; Windows may show a SmartScreen warning. The source launcher remains available.
+The Windows build workflow runs on main pushes and version tags, or manually from GitHub Actions. It runs tests, freezes the application, smoke-tests Tk and imports, and uploads an executable with documentation and SHA-256 checksum. Download the resulting artifact and extract it, then launch speech2audacity.exe. Python is not needed on the target machine. The executable is unsigned; Windows may show a SmartScreen warning. The source launcher remains available.
 
 ## CLI
 

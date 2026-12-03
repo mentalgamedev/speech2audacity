@@ -5,6 +5,8 @@ from dataclasses import dataclass, replace, asdict
 import hashlib
 import json
 import math
+import os
+import shutil
 from pathlib import Path
 import tempfile
 
@@ -169,7 +171,64 @@ def decode(obj,lines,duration):
     return Snapshot(tuple(reviews),tuple(assignments),tuple(states))
 
 
-def save_project(path,data,snapshot,output=""):
+def valid_evidence(evidence,snapshot):
+    """Transcripts are tied to the audio slot and its exact bounds, not its assignment."""
+    result={}
+    if not isinstance(evidence,dict): return result
+    for key,value in evidence.items():
+        try:
+            i=int(key)
+            if str(i)!=str(key) or not 0<=i<len(snapshot.slots): continue
+            r=snapshot.slots[i].region
+            if value["start"]==r.start and value["end"]==r.end and isinstance(value["text"],str):
+                result[str(i)]={"start":r.start,"end":r.end,"text":value["text"]}
+        except (ValueError,TypeError,KeyError): pass
+    return result
+
+
+def store_transcripts(evidence,snapshot,transcripts):
+    result=valid_evidence(evidence,snapshot)
+    for i,text in transcripts.items():
+        if type(i) is not int or not 0<=i<len(snapshot.slots) or not isinstance(text,str):
+            raise ValueError("Invalid recognition result.")
+        r=snapshot.slots[i].region
+        result[str(i)]={"start":r.start,"end":r.end,"text":text}
+    return result
+
+
+def relative_sources(path,data):
+    result={}
+    for key in ("script","audio"):
+        if data.get(key):
+            try: result[key]=os.path.relpath(Path(data[key]).resolve(),path.parent)
+            except ValueError: pass  # Different Windows drive.
+    return result
+
+
+def project_inputs(path):
+    obj=json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(obj,dict) or obj.get("version")!=1 or not isinstance(obj.get("inputs"),dict):
+        raise ValueError("Invalid or unsupported project file.")
+    return obj["inputs"]
+
+
+def resolve_source(project_path,key,inputs,relative,hashes,overrides):
+    original=inputs.get(key)
+    if not original: return None
+    if key in overrides:
+        candidates=[Path(overrides[key])]
+    else:
+        candidates=[Path(original)]
+        if relative.get(key): candidates.append(project_path.parent/relative[key])
+    for candidate in candidates:
+        try:
+            if candidate.is_file() and fingerprint(candidate)==hashes[key]:
+                return candidate.resolve()
+        except OSError: pass
+    raise ValueError(f"Source {key} missing or changed. Use File > Open with relocated sources and select the original unchanged file.")
+
+
+def save_project(path,data,snapshot,output="",backup=False):
     """Save metadata atomically, never copying the source audio or HTML."""
     path=Path(path).resolve()
     for source in (data["script"],data["audio"]):
@@ -179,29 +238,44 @@ def save_project(path,data,snapshot,output=""):
          "duration":data["duration"],"summary":data["summary"],
          "names":[line.name for line in data["lines"]],
          "current":encode(snapshot),"original":encode(data["original"]),
-         "output":output}
+         "output":output,"relative_sources":relative_sources(path,data),
+         "recognition":valid_evidence(data.get("recognition",{}),snapshot)}
     tmp=None
     try:
         with tempfile.NamedTemporaryFile(mode="w",encoding="utf-8",dir=path.parent,delete=False) as handle:
             tmp=Path(handle.name)
             json.dump(obj,handle,ensure_ascii=False,indent=2,allow_nan=False)
+        if backup and path.is_file():
+            backup_path=path.with_suffix(path.suffix+".bak")
+            if any(source and backup_path.resolve()==Path(source).resolve()
+                   for source in (data["script"],data["audio"])):
+                raise ValueError("Backup cannot replace an input file.")
+            with tempfile.NamedTemporaryFile(dir=path.parent,delete=False) as handle:
+                backup_tmp=Path(handle.name)
+            try:
+                shutil.copyfile(path,backup_tmp)
+                backup_tmp.replace(backup_path)
+            finally:
+                backup_tmp.unlink(missing_ok=True)
         tmp.replace(path)
     finally:
         if tmp is not None: tmp.unlink(missing_ok=True)
 
 
-def load_project(path):
+def load_project(path,overrides=None):
     try:
-        obj=json.loads(Path(path).read_text(encoding="utf-8"))
+        path=Path(path).resolve()
+        obj=json.loads(path.read_text(encoding="utf-8"))
         if obj["version"]!=1: raise ValueError("Unsupported project version.")
         inputs=obj["inputs"]
         if not isinstance(inputs,dict) or any(not isinstance(v,str) for v in inputs.values()):
             raise ValueError("Invalid project inputs.")
-        script=Path(inputs["script"])
-        audio=Path(inputs["audio"]) if inputs.get("audio") else None
-        hashes={"script":fingerprint(script),"audio":fingerprint(audio) if audio else None}
-        if hashes!=obj["hashes"]:
-            raise ValueError("Source HTML or WAV changed since the project was created. Reanalyze the source files.")
+        hashes=obj["hashes"]
+        relative=obj.get("relative_sources",{})
+        script=resolve_source(path,"script",inputs,relative,hashes,overrides or {})
+        audio=resolve_source(path,"audio",inputs,relative,hashes,overrides or {})
+        if script is None: raise ValueError("Project has no source script.")
+        inputs={**inputs,"script":str(script),"audio":str(audio) if audio else ""}
         lines=read_script(script,inputs.get("character") or None)
         if [line.name for line in lines]!=obj["names"]:
             raise ValueError("Script filenames differ from saved project.")
@@ -213,6 +287,8 @@ def load_project(path):
         return dict(script=script,audio=audio,lines=lines,duration=duration,levels=levels,
                     step=step,summary=str(obj["summary"]),inputs=inputs,hashes=hashes,
                     original=original,history=History(current),saved_snapshot=current,
-                    project_path=Path(path).resolve(),output=str(obj.get("output","")))
+                    project_path=path,output=str(obj.get("output","")),
+                    recognition=valid_evidence(obj.get("recognition",{}),current),
+                    saved_recognition=valid_evidence(obj.get("recognition",{}),current))
     except (KeyError,TypeError,AttributeError,IndexError) as exc:
         raise ValueError("Invalid project file.") from exc
