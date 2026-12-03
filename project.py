@@ -12,6 +12,7 @@ import tempfile
 
 from speech2audacity import Region, read_script, weights, rms_frames
 from alignment import Review
+from audio_tools import cached_pcm
 
 STATES=("Unreviewed","Approved","Needs review","Missing")
 
@@ -262,7 +263,7 @@ def save_project(path,data,snapshot,output="",backup=False):
         if tmp is not None: tmp.unlink(missing_ok=True)
 
 
-def load_project(path,overrides=None):
+def load_project(path,overrides=None,previous=None):
     try:
         path=Path(path).resolve()
         obj=json.loads(path.read_text(encoding="utf-8"))
@@ -279,12 +280,14 @@ def load_project(path,overrides=None):
         lines=read_script(script,inputs.get("character") or None)
         if [line.name for line in lines]!=obj["names"]:
             raise ValueError("Script filenames differ from saved project.")
-        levels,step,duration=rms_frames(audio) if audio else ([],.02,float(obj["duration"]))
+        pcm,reused=cached_pcm(audio,hashes["audio"],previous) if audio else (None,False)
+        levels,step,duration=(pcm.levels,pcm.step,pcm.duration) if pcm else ([],.02,float(obj["duration"]))
         if not math.isfinite(duration) or duration<=0 or abs(duration-float(obj["duration"]))>1e-6:
             raise ValueError("Recording duration differs from saved project.")
         current=decode(obj["current"],lines,duration)
         original=decode(obj["original"],lines,duration)
         return dict(script=script,audio=audio,lines=lines,duration=duration,levels=levels,
+                    pcm=pcm,peaks=pcm.peaks if pcm else None,pcm_reused=reused,
                     step=step,summary=str(obj["summary"]),inputs=inputs,hashes=hashes,
                     original=original,history=History(current),saved_snapshot=current,
                     project_path=path,output=str(obj.get("output","")),

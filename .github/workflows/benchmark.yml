@@ -1,0 +1,31 @@
+name: Analysis benchmark
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'speech2audacity.py'
+      - 'alignment.py'
+      - 'audio_tools.py'
+      - 'benchmark_*.py'
+      - '.github/workflows/benchmark.yml'
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compare original and optimized analysis
+        run: |
+          set -o pipefail
+          python benchmark_analysis.py | tee benchmark.txt
+          cat benchmark.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: analysis-benchmark
+          path: benchmark.txt

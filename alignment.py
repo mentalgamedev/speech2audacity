@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import math
 from statistics import median
 
-from speech2audacity import Line, Region, detect_gaps, fit_regions, weights
+from speech2audacity import Line, Region, gap_candidates, filter_gaps, fit_regions, weights
 
 
 @dataclass(frozen=True)
@@ -57,7 +57,7 @@ def assess(lines, regions, levels, step, threshold, min_gap, alternatives=()):
     return tuple(reviews)
 
 
-def _score(lines, regions, levels, step, reference):
+def _score(lines, regions, levels, step, reference, prefix=None):
     """Compare fits on a common scale, penalizing missed audible frames."""
     # A quiet reference is held constant across candidates.
     # Duration cost uses actual sound spans, not candidate-specific gap units.
@@ -66,13 +66,15 @@ def _score(lines, regions, levels, step, reference):
     pace = median(d/x for d,x in zip(durations,w))
     mismatch = sum(min(4, math.log(d/max(0.01, pace*x))**2)
                    for d,x in zip(durations,w))/len(w)
-    active = [x >= reference for x in levels]
+    if prefix is None:
+        prefix = active_prefix(levels,reference)
     covered = 0
     for r in regions:
         a = max(0, math.floor(r.start/step))
         b = min(len(levels), math.ceil(r.end/step))
-        covered += sum(active[a:b])
-    loss = max(0, sum(active)-covered)/max(1,sum(active))
+        if a < b:
+            covered += prefix[b]-prefix[a]
+    loss = max(0, prefix[-1]-covered)/max(1,prefix[-1])
     # Prefer cuts with low levels at the midpoint between adjacent regions.
     cuts = []
     for a,b in zip(regions,regions[1:]):
@@ -81,6 +83,13 @@ def _score(lines, regions, levels, step, reference):
         neighborhood = levels[max(0,idx-2):idx+3]
         cuts.append(sum(x >= reference for x in neighborhood)/len(neighborhood))
     return mismatch + 8*loss + (sum(cuts)/max(1,len(cuts)))*0.7
+
+
+def active_prefix(levels,reference):
+    prefix=[0]
+    for level in levels:
+        prefix.append(prefix[-1]+(level>=reference))
+    return prefix
 
 
 def auto_fit(lines, levels, step, duration, leading=0.1, trailing=0.15):
@@ -100,18 +109,21 @@ def auto_fit(lines, levels, step, duration, leading=0.1, trailing=0.15):
     configs = []
     need = len(lines)-1
     max_found = 0
+    detected={}
     for threshold in thresholds:
+        try:
+            candidates=gap_candidates(levels,step,threshold)
+        except ValueError:
+            continue
         for gap in (0.12,0.20,0.32,0.50,0.80):
-            try:
-                _,_,gaps = detect_gaps(levels,step,threshold,gap)
-            except ValueError:
-                continue
-            count = len(gaps)
+            result=filter_gaps(candidates,gap)
+            count = len(result[2])
             max_found = max(max_found,count)
             if need <= count <= 400:
                 # Favor a modest surplus, but keep diverse threshold options.
                 priority = abs(count-need)/max(1,need) + 0.025*abs(threshold-reference)
                 configs.append((priority,threshold,gap,count))
+                detected[threshold,gap]=result
     if not configs:
         raise ValueError(f"No usable automatic segmentation ({max_found} maximum candidate gaps, "
                          f"{need} needed). Try manual settings or estimated labels.")
@@ -128,12 +140,13 @@ def auto_fit(lines, levels, step, duration, leading=0.1, trailing=0.15):
         if len(selected) >= 8:
             break
     fits = []
+    prefix=active_prefix(levels,reference)
     for _,threshold,gap,_ in selected:
         try:
-            regions,warnings = fit_regions(lines,levels,step,duration,threshold,gap,leading,trailing)
+            regions,warnings = fit_regions(lines,levels,step,duration,threshold,gap,leading,trailing,_detected=detected[threshold,gap])
         except ValueError:
             continue
-        score = _score(lines,regions,levels,step,reference)
+        score = _score(lines,regions,levels,step,reference,prefix)
         fits.append((score,threshold,gap,regions,warnings))
     if not fits:
         raise ValueError("Automatic fitting found no valid ordered alignment. Try manual settings.")

@@ -16,7 +16,7 @@ from alignment import auto_fit, manual_fit, Review
 from audio_export import edit_region, export_wavs, preview_wav
 from timeline import View, drag_bounds, load_settings, save_settings, settings_path
 from project import Snapshot, History, fingerprint, save_project, load_project, STATES, valid_evidence, project_inputs
-from audio_tools import read_peaks, snap_time, ExportOptions, export_processed
+from audio_tools import cached_pcm, snap_time, ExportOptions, export_processed
 
 try:
     import winsound
@@ -26,7 +26,7 @@ except ImportError:
 
 def gui():
     root = tk.Tk()
-    root.title("Speech4Games 1.0 — Alignment & review")
+    root.title("Speech4Games 1.1 — Alignment & review")
     root.geometry("1240x850")
     root.minsize(900,600)
     root.columnconfigure(0, weight=1)
@@ -315,7 +315,8 @@ def gui():
         unsaved=" *unsaved*" if dirty(data) else ""
         name=data["project_path"].name if data["project_path"] else data["script"].name
         status.set(f"{name}{unsaved} · {approved}/{len(snap.slots)} approved · {missing} missing · "
-                   f"{len(data['suggestions'])//2} possible swaps. Words not verified automatically.")
+                   f"{len(data['suggestions'])//2} possible swaps. Words not verified automatically. "
+                   +data.get("timing",""))
 
     def refresh(keep=None):
         data=state["data"]
@@ -496,10 +497,12 @@ def gui():
         state["busy"]=True
         status.set("Opening project and verifying source files…")
         update_buttons()
+        previous=state["data"]
         def work():
             try:
-                data=load_project(Path(p),overrides)
-                data["peaks"]=read_peaks(data["audio"]) if data["audio"] else None
+                started=time.perf_counter()
+                data=load_project(Path(p),overrides,previous)
+                data["timing"]=f"Opened in {time.perf_counter()-started:.2f}s"+(" (reused audio analysis)" if data["pcm_reused"] else "")
                 if overrides: data["recovered"]=True
                 if recover or Path(p).suffix==".bak" or Path(p).resolve()==recovery_path.resolve():
                     data["project_path"]=None
@@ -591,15 +594,19 @@ def gui():
         state["busy"]=True
         status.set("Analyzing recording…")
         update_buttons()
+        previous=state["data"]
         def work():
             try:
+                started=time.perf_counter()
                 script=Path(snapshot["script"]).resolve()
                 lines=read_script(script,snapshot["character"] or None)
                 audio=Path(snapshot["audio"]).resolve() if snapshot["audio"] else None
                 snapshot["script"]=str(script)
                 snapshot["audio"]=str(audio) if audio else ""
                 hashes={"script":fingerprint(script),"audio":fingerprint(audio) if audio else None}
-                levels,step,duration=rms_frames(audio) if audio else ([],0.02,0)
+                pcm,reused=cached_pcm(audio,hashes["audio"],previous) if audio else (None,False)
+                levels,step,duration=(pcm.levels,pcm.step,pcm.duration) if pcm else ([],0.02,0)
+                decoded=time.perf_counter()
                 mode=snapshot["mode"]
                 if not audio or mode=="Estimate only":
                     regions=estimate(lines,duration if audio else None,float(snapshot["interval"]))
@@ -615,8 +622,10 @@ def gui():
                     summary=(f"{result.alternatives} candidate fits; selected {result.threshold:g} dBFS, "
                              f"{result.min_gap:g}s gap.")
                 original=Snapshot.initial(reviews)
-                peaks=read_peaks(audio) if audio else None
-                data=dict(script=script,audio=audio,lines=lines,peaks=peaks,
+                finished=time.perf_counter()
+                timing=(f"Analyzed in {finished-started:.2f}s (input/audio {decoded-started:.2f}s, alignment {finished-decoded:.2f}s)"
+                        + (" · reused audio analysis" if reused else ""))
+                data=dict(script=script,audio=audio,lines=lines,pcm=pcm,peaks=pcm.peaks if pcm else None,timing=timing,
                           duration=duration,levels=levels,step=step,summary=summary,
                           original=original,history=History(original),saved_snapshot=original,
                           project_path=None,inputs=snapshot,hashes=hashes)
@@ -914,7 +923,7 @@ def gui():
     menu.add_cascade(label="Tools",menu=tools_menu)
     help_menu=tk.Menu(menu,tearoff=False)
     help_menu.add_command(label="Quick guide",command=lambda:messagebox.showinfo("Quick guide","Analyze an HTML + WAV pair. Space previews; Enter approves and advances. Drag yellow handles or F2 to edit. Save projects with Ctrl+S. Export approved WAVs. Tools contains production and speech verification.",parent=root))
-    help_menu.add_command(label="About",command=lambda:messagebox.showinfo("About","Speech4Games 1.0\nFrom recorded dialogue to game-ready audio.\n\nAlign · Verify · Edit · Export\n\nLocal voice-over production for game developers.\nAutomatic alignment, non-destructive editing, review,\noptional offline speech recognition and production tracking.\n\nAdventure Creator script support · MIT license",parent=root))
+    help_menu.add_command(label="About",command=lambda:messagebox.showinfo("About","Speech4Games 1.1\nFrom recorded dialogue to game-ready audio.\n\nAlign · Verify · Edit · Export\n\nLocal voice-over production for game developers.\nAutomatic alignment, non-destructive editing, review,\noptional offline speech recognition and production tracking.\n\nAdventure Creator script support · MIT license",parent=root))
     menu.add_cascade(label="Help",menu=help_menu)
     root.configure(menu=menu)
     ttk.Checkbutton(project_bar,text="Export approved only",variable=approved_only).pack(side="right")

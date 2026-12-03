@@ -119,6 +119,12 @@ Use integer PCM WAV (16 or 24 bit recommended; Python 3.12+ supports extensible 
 
 Speech4Games was originally named speech2audacity. Existing .s2a projects, backups, recovery data, settings and the legacy Python entry point remain compatible. The new recommended entry point is speech4games.py. No project conversion is required.
 
+## Analysis performance (v1.1)
+
+The desktop application computes RMS levels and signed waveform peaks in one PCM decoding pass, reuses silence candidates across gap lengths, and avoids repeated calculations in the alignment search. Reanalysis or reopening with the same audio SHA-256 can reuse the active session's PCM analysis; no persistent cache or extra runtime dependency is needed. The GUI displays measured input/audio and alignment times. The source fingerprint is still computed separately to preserve full-file integrity checks.
+
+Run `py benchmark_analysis.py --lines 37 100 200 400` to compare the frozen v1.0 algorithm with the current pipeline using synthetic 24-bit/48 kHz mono WAVs. The benchmark checks exact alignment and waveform equality; timings depend on hardware and audio. No real dialogue is included.
+
 ## Development
 
     py -m unittest -v

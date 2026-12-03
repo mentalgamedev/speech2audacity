@@ -150,25 +150,47 @@ def rms_frames(path, frame_seconds=0.02):
         raise ValueError("Use an integer PCM WAV (16/24-bit recommended); float WAV is not supported.") from exc
 
 
-def detect_gaps(levels, step, threshold, min_gap):
-    active = [i for i, level in enumerate(levels) if level >= threshold]
-    if not active:
-        raise ValueError("No speech above threshold. Try a lower dB value.")
+def gap_candidates(levels, step, threshold):
+    """Scan once per threshold; retain exact frame-derived silence lengths."""
+    first = previous = None
     gaps = []
-    for left, right in zip(active, active[1:]):
-        if (right-left-1) * step >= min_gap:
-            gaps.append(((left+1)*step, right*step))
-    return active[0]*step, (active[-1]+1)*step, gaps
+    for i, level in enumerate(levels):
+        if level >= threshold:
+            if first is None:
+                first = i
+            elif i > previous + 1:
+                gaps.append(((previous+1)*step, i*step, (i-previous-1)*step))
+            previous = i
+    if first is None:
+        raise ValueError("No speech above threshold. Try a lower dB value.")
+    return first*step, (previous+1)*step, gaps
+
+
+def filter_gaps(candidates, min_gap):
+    first,last,gaps = candidates
+    return first,last,[(a,b) for a,b,length in gaps if length >= min_gap]
+
+
+def detect_gaps(levels, step, threshold, min_gap):
+    # Preserve the public helper's previous behavior for non-positive minima.
+    if min_gap <= 0:
+        active = [i for i, level in enumerate(levels) if level >= threshold]
+        if not active:
+            raise ValueError("No speech above threshold. Try a lower dB value.")
+        return active[0]*step, (active[-1]+1)*step, [
+            ((left+1)*step, right*step) for left,right in zip(active,active[1:])
+            if (right-left-1)*step >= min_gap]
+    return filter_gaps(gap_candidates(levels,step,threshold),min_gap)
 
 
 def fit_regions(lines, levels, step, duration, threshold=-40.0,
-                min_gap=0.18, leading=0.1, trailing=0.15):
+                min_gap=0.18, leading=0.1, trailing=0.15, *, _detected=None):
     """Choose ordered silence boundaries using script-length and gap costs."""
     if not all(map(math.isfinite, (threshold, min_gap, leading, trailing))):
         raise ValueError("Audio settings must be finite.")
     if threshold >= 0 or min_gap <= 0 or min(leading, trailing) < 0:
         raise ValueError("Use a negative threshold, positive gap, and nonnegative padding.")
-    first, last, gaps = detect_gaps(levels, step, threshold, min_gap)
+    first, last, gaps = (_detected if _detected is not None else detect_gaps(levels, step, threshold, min_gap))
     last = min(last, duration)
     n = len(lines)
     if len(gaps) < n-1:
@@ -180,21 +202,27 @@ def fit_regions(lines, levels, step, duration, threshold=-40.0,
     nodes = [(first, first), *gaps, (last, last)]
     mids = [(a+b)/2 for a,b in nodes]
     w = weights(lines)
-    expected = [(last-first)*x/sum(w) for x in w]
+    total_weight = sum(w)
+    expected = [(last-first)*x/total_weight for x in w]
+    bonuses = [0.35*math.log1p((b-a)/min_gap) for a,b in nodes]
     costs = {0: 0.0}
     history = []
     m = len(nodes)
     for k in range(n):
         next_costs, parents = {}, {}
         targets = [m-1] if k == n-1 else range(k+1, m-(n-k-1))
+        expected_length = max(expected[k], 0.02)
         for j in targets:
             best, parent = math.inf, None
+            target_start, target_mid, gap_bonus = nodes[j][0], mids[j], bonuses[j]
+            # Predecessors were inserted in ascending order in the previous layer.
             for i, cost in costs.items():
-                if i >= j or nodes[j][0] <= nodes[i][1]:
+                if i >= j:
+                    break
+                if target_start <= nodes[i][1]:
                     continue
-                actual = mids[j]-mids[i]
-                length_cost = math.log(max(actual, 0.02)/max(expected[k], 0.02))**2
-                gap_bonus = 0.35*math.log1p((nodes[j][1]-nodes[j][0])/min_gap)
+                actual = target_mid-mids[i]
+                length_cost = math.log(max(actual, 0.02)/expected_length)**2
                 score = cost+length_cost-gap_bonus
                 if score < best:
                     best, parent = score, i

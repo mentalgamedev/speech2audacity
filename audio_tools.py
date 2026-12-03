@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import shutil
 import struct
+import sys
 import tempfile
 import wave
 
@@ -59,6 +60,97 @@ def read_peaks(path):
             read+=len(data)//(width*channels)
         if read!=source.getnframes(): raise ValueError("Incomplete WAV data.")
         return Peaks(low,high,block/rate)
+
+
+@dataclass
+class PCMAnalysis:
+    levels: list[float]
+    step: float
+    duration: float
+    peaks: Peaks
+
+
+_SIGN_BYTES=bytes(255 if i>=128 else 0 for i in range(256))
+
+
+def decode_pcm(data,width):
+    """Decode with native arrays; 24-bit samples use byte-stride expansion."""
+    if len(data)%width: raise ValueError("Incomplete PCM sample.")
+    if width==1:
+        return [v-128 for v in data]
+    if width==3 and array("i").itemsize==4:
+        raw=bytearray(len(data)//3*4)
+        raw[0::4]=data[0::3]
+        raw[1::4]=data[1::3]
+        raw[2::4]=data[2::3]
+        raw[3::4]=data[2::3].translate(_SIGN_BYTES)
+        data=raw
+        width=4
+    code="h" if width==2 else "i"
+    if width in (2,4) and array(code).itemsize==width:
+        values=array(code)
+        values.frombytes(data)
+        if sys.byteorder!="little": values.byteswap()
+        return values
+    return list(samples(data,width))
+
+
+def analyze_pcm(path,frame_seconds=.02):
+    """One PCM decoding pass, preserving the old RMS and peak bucket boundaries."""
+    if not math.isfinite(frame_seconds) or frame_seconds<=0:
+        raise ValueError("Frame duration must be positive.")
+    low,high=array("f"),array("f")
+    levels=[]
+    try:
+        with wave.open(str(path),"rb") as source:
+            rate,width,channels=source.getframerate(),source.getsampwidth(),source.getnchannels()
+            if width not in (1,2,3,4): raise ValueError("Unsupported PCM width.")
+            rms_block=max(1,round(rate*frame_seconds))
+            peak_block=max(32,math.ceil(source.getnframes()/500_000))
+            rms_samples=rms_block*channels
+            peak_samples=peak_block*channels
+            scale=2**(8*width-1)
+            chunk=rms_block*max(1,65536//rms_block)
+            peak_tail=[]
+            read=0
+            while data:=source.readframes(chunk):
+                if len(data)%(width*channels): raise ValueError("Incomplete PCM frame.")
+                values=decode_pcm(data,width)
+                for pos in range(0,len(values),rms_samples):
+                    block=values[pos:pos+rms_samples]
+                    power=sum(x*x for x in block)/len(block)/(scale*scale)
+                    levels.append(10*math.log10(max(power,1e-12)))
+                # Carry only one incomplete peak bucket into the next decoded chunk.
+                pos=0
+                if peak_tail:
+                    take=min(peak_samples-len(peak_tail),len(values))
+                    peak_tail.extend(values[:take])
+                    pos=take
+                    if len(peak_tail)==peak_samples:
+                        low.append(min(peak_tail)/scale)
+                        high.append(max(peak_tail)/scale)
+                        peak_tail=[]
+                while pos+peak_samples<=len(values):
+                    block=values[pos:pos+peak_samples]
+                    low.append(min(block)/scale)
+                    high.append(max(block)/scale)
+                    pos+=peak_samples
+                if pos<len(values): peak_tail.extend(values[pos:])
+                read+=len(values)//channels
+            if peak_tail:
+                low.append(min(peak_tail)/scale)
+                high.append(max(peak_tail)/scale)
+            if read!=source.getnframes(): raise ValueError("Incomplete WAV data.")
+            return PCMAnalysis(levels,rms_block/rate,read/rate,Peaks(low,high,peak_block/rate))
+    except wave.Error as exc:
+        raise ValueError("Use an integer PCM WAV (16/24-bit recommended); float WAV is not supported.") from exc
+
+
+def cached_pcm(path,digest,previous=None):
+    """Reuse only an active session's already hash-verified, exact PCM analysis."""
+    if previous and previous.get("hashes",{}).get("audio")==digest and previous.get("pcm") is not None:
+        return previous["pcm"],True
+    return analyze_pcm(path),False
 
 
 def snap_time(time,levels,step,threshold=-45.,radius=.15,edge="start"):
