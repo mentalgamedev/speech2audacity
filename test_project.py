@@ -1,9 +1,12 @@
+import struct
 import tempfile
 import unittest
+import wave
 from pathlib import Path
 
 from alignment import Review
-from speech2audacity import Line, Region, read_script
+from audio_tools import ExportOptions, export_processed
+from speech2audacity import Line, Region, read_script, write_labels
 from project import Snapshot, History, decode, encode, fingerprint, save_project, load_project
 
 
@@ -27,6 +30,44 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual([r.name for r in fixed.export_regions(self.lines)],["A1"])
         self.assertEqual(fixed.export_regions(self.lines,True),fixed.export_regions(self.lines))
         self.assertEqual(fixed.swap(0,1).states,("Unreviewed","Unreviewed"))
+
+    def test_export_plan_counts_and_explicit_override(self):
+        lines = [*self.lines, Line("3", "A", "Still pending", "A3"),
+                 Line("4", "A", "Missing", "A4")]
+        snapshot = Snapshot.initial(Review(Region(i, i + 1, line.name), ())
+                                    for i, line in enumerate(lines))
+        snapshot = (snapshot.mark(0, "Approved").mark(1, "Needs review")
+                    .mark(3, "Missing"))
+        safe = snapshot.plan_export(lines)
+        override = snapshot.plan_export(lines, approved_only=False)
+        self.assertEqual((safe.approved, safe.unreviewed, safe.needs_review, safe.missing),
+                         (1, 1, 1, 1))
+        self.assertEqual([r.name for r in safe.regions], ["A1"])
+        self.assertEqual([r.name for r in override.regions], ["A1", "A2", "A3"])
+        self.assertIn("1 of 4 lines to export", safe.summary)
+        self.assertIn("2 awaiting approval (excluded)", safe.summary)
+        self.assertIn("2 awaiting approval (included)", override.summary)
+
+    def test_swapped_audio_and_labels_export_only_after_reapproval(self):
+        previously_approved = self.initial.mark(0, "Approved").mark(1, "Approved")
+        swapped = previously_approved.swap(0, 1)
+        self.assertEqual(swapped.plan_export(self.lines).regions, ())
+        plan = swapped.mark(0, "Approved").plan_export(self.lines)
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            audio = root / "source.wav"
+            with wave.open(str(audio), "wb") as handle:
+                handle.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
+                handle.writeframes(struct.pack("<h", 123) * 8000 +
+                                   struct.pack("<h", 456) * 24000)
+            export_processed(audio, root, plan.regions, ExportOptions())
+            self.assertFalse((root / "A1.wav").exists())
+            with wave.open(str(root / "A2.wav"), "rb") as handle:
+                self.assertEqual(handle.getnframes(), 5520)
+                self.assertEqual(handle.readframes(1), struct.pack("<h", 123))
+            labels = root / "labels.txt"
+            write_labels(labels, plan.regions)
+            self.assertEqual(labels.read_text(), "0.000000\t0.690000\tA2\n")
 
     def test_history(self):
         h=History(self.initial)
@@ -66,6 +107,7 @@ class ProjectTests(unittest.TestCase):
             self.assertEqual(loaded["history"].current,current)
             self.assertEqual(loaded["original"],self.initial)
             self.assertEqual(loaded["output"],"output")
+            self.assertEqual([r.name for r in loaded["history"].current.plan_export(loaded["lines"]).regions], ["A1"])
             script.write_text("changed")
             with self.assertRaisesRegex(ValueError,"changed"):
                 load_project(path)

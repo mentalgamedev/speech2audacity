@@ -79,7 +79,7 @@ def gui():
     temp=tempfile.TemporaryDirectory(prefix="speech2audacity-")
     preview_path=Path(temp.name)/"preview.wav"
     flagged_only=tk.BooleanVar(value=False)
-    approved_only=tk.BooleanVar(value=False)
+    approved_only=tk.BooleanVar(value=True)
     syncing=False
     project_bar=ttk.Frame(form)
     project_bar.grid(row=4,column=0,columnspan=3,sticky="ew",pady=(6,0))
@@ -590,6 +590,7 @@ def gui():
                     else:
                         stop()
                         state["data"]=data
+                        approved_only.set(True)
                         sync_reviews()
                         syncing=True
                         try:
@@ -701,14 +702,25 @@ def gui():
         if data and not state["busy"] and messagebox.askyesno("Reset project","Restore original regions, assignments and review states?"):
             commit(data["original"])
 
+    def export_plan(title):
+        data=state["data"]
+        plan=current().plan_export(data["lines"], approved_only.get())
+        if not plan.regions:
+            messagebox.showinfo("Nothing to export",plan.summary,parent=root)
+            return None
+        warning=("\n\nThis export includes lines you have not approved."
+                 if not plan.approved_only and (plan.unreviewed or plan.needs_review) else "")
+        if not messagebox.askyesno(title,plan.summary+warning+"\n\nContinue?",parent=root):
+            return None
+        return plan
+
     def export_audio():
         data=state["data"]
         if not data or not data["audio"] or state["busy"]: return
-        regions=current().export_regions(data["lines"],approved_only.get())
-        if not regions:
-            messagebox.showinfo("Nothing to export","No recordings match the export selection.")
-            return
         stop()
+        plan=export_plan("Review WAV export")
+        if plan is None: return
+        regions=plan.regions
         dialog=tk.Toplevel(root)
         dialog.title("WAV export options")
         dialog.transient(root)
@@ -737,8 +749,6 @@ def gui():
             if options.existing=="replace" and not messagebox.askyesno("Replace recordings",
                     "Existing matching WAV files will be overwritten without keeping backups. Continue?",parent=dialog):
                 return
-            if not messagebox.askyesno("Verify recordings","Export proposed recordings? Confirm the spoken content and boundaries first.",parent=dialog):
-                return
             dialog.destroy()
             export_preferences.update(mono="1" if options.mono else "0",bits=str(options.bits),
                                       fade=str(options.fade_ms),existing=options.existing)
@@ -761,13 +771,10 @@ def gui():
     def export():
         data=state["data"]
         if not data: return
-        regions=current().export_regions(data["lines"],approved_only.get())
-        if not regions:
-            messagebox.showinfo("Nothing to export","No recordings match the export selection.")
-            return
-        if not messagebox.askyesno("Verify labels","Export these proposed labels? Check the spoken content "
-                                  "and boundaries in Audacity before exporting speech files."):
-            return
+        stop()
+        plan=export_plan("Review Audacity label export")
+        if plan is None: return
+        regions=plan.regions
         p=filedialog.asksaveasfilename(defaultextension=".txt",
             initialfile=data["script"].stem+"_labels.txt",filetypes=[("Audacity labels","*.txt")])
         if not p: return

@@ -15,6 +15,25 @@ STATES=("Unreviewed","Approved","Needs review","Missing")
 
 
 @dataclass(frozen=True)
+class ExportPlan:
+    regions: tuple[Region, ...]
+    approved: int
+    unreviewed: int
+    needs_review: int
+    missing: int
+    approved_only: bool
+
+    @property
+    def summary(self):
+        pending = self.unreviewed + self.needs_review
+        disposition = "excluded" if self.approved_only else "included"
+        return (f"{len(self.regions)} of {self.approved + pending + self.missing} lines to export.\n"
+                f"{self.approved} approved. {pending} awaiting approval ({disposition}): "
+                f"{self.unreviewed} unreviewed, {self.needs_review} marked Needs review.\n"
+                f"{self.missing} marked missing (always excluded).")
+
+
+@dataclass(frozen=True)
 class Snapshot:
     slots: tuple[Review, ...]
     assignments: tuple[int, ...]
@@ -58,6 +77,10 @@ class Snapshot:
         return [replace(slot.region,name=self.line(lines,i).name)
                 for i,slot in enumerate(self.slots)
                 if self.states[i]!="Missing" and (not approved_only or self.states[i]=="Approved")]
+
+    def plan_export(self, lines, approved_only=True):
+        return ExportPlan(tuple(self.export_regions(lines, approved_only)),
+                          *(self.states.count(status) for status in STATES), approved_only)
 
     def suggestions(self,lines):
         # Conservative adjacent swap heuristic; never changes assignments automatically.
