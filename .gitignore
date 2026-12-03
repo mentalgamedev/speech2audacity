@@ -233,3 +233,7 @@ __marimo__/
 
 # Local alignment projects
 *.s2a
+
+# Private production manager outputs
+recording_batch_*.html
+voiceover_inventory*.csv

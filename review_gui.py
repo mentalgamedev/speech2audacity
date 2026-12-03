@@ -831,6 +831,15 @@ def gui():
     approve_button.pack(side="left",padx=3)
     mark_button=ttk.Button(project_bar,text="Review status…",command=mark_selected)
     mark_button.pack(side="left",padx=3)
+    def production_manager():
+        from production_gui import show_production
+        stop()
+        show_production(root,values["script"].get(),locations["output"])
+    menu=tk.Menu(root)
+    tools_menu=tk.Menu(menu,tearoff=False)
+    tools_menu.add_command(label="Production manager…",command=production_manager)
+    menu.add_cascade(label="Tools",menu=tools_menu)
+    root.configure(menu=menu)
     ttk.Checkbutton(project_bar,text="Export approved only",variable=approved_only).pack(side="right")
     for variable in values.values(): variable.trace_add("write",inputs_changed)
     table.bind("<<TreeviewSelect>>",selection)

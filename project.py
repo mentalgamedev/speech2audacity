@@ -79,8 +79,12 @@ class Snapshot:
                 if self.states[i]!="Missing" and (not approved_only or self.states[i]=="Approved")]
 
     def plan_export(self, lines, approved_only=True):
-        return ExportPlan(tuple(self.export_regions(lines, approved_only)),
-                          *(self.states.count(status) for status in STATES), approved_only)
+        return ExportPlan(regions=tuple(self.export_regions(lines, approved_only)),
+                          approved=self.states.count("Approved"),
+                          unreviewed=self.states.count("Unreviewed"),
+                          needs_review=self.states.count("Needs review"),
+                          missing=self.states.count("Missing"),
+                          approved_only=approved_only)
 
     def suggestions(self,lines):
         # Conservative adjacent swap heuristic; never changes assignments automatically.

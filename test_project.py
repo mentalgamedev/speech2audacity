@@ -48,6 +48,15 @@ class ProjectTests(unittest.TestCase):
         self.assertIn("2 awaiting approval (excluded)", safe.summary)
         self.assertIn("2 awaiting approval (included)", override.summary)
 
+    def test_export_plan_unequal_counts(self):
+        lines = [*self.lines, Line("3", "A", "Another line", "A3")]
+        snapshot = Snapshot.initial(Review(Region(i, i+1, line.name), ())
+                                    for i,line in enumerate(lines)).mark(0, "Approved")
+        safe = snapshot.plan_export(lines)
+        self.assertEqual((safe.approved, safe.unreviewed, safe.needs_review, safe.missing),
+                         (1, 2, 0, 0))
+        self.assertIn("1 approved. 2 awaiting approval", safe.summary)
+
     def test_swapped_audio_and_labels_export_only_after_reapproval(self):
         previously_approved = self.initial.mark(0, "Approved").mark(1, "Approved")
         swapped = previously_approved.swap(0, 1)
