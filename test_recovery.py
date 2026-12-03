@@ -38,7 +38,7 @@ class RecoveryTests(unittest.TestCase):
         dest=self.root/"relocated"
         shutil.move(str(self.folder),dest)
         loaded=load_project(dest/"project.s2a")
-        self.assertEqual(loaded["script"],dest/"script.html")
+        self.assertTrue(loaded["script"].samefile(dest/"script.html"))
         self.assertEqual(loaded["history"].current,self.snap)
 
     def test_manual_relocation_checks_hash(self):
@@ -46,7 +46,7 @@ class RecoveryTests(unittest.TestCase):
         save_project(path,self.data,self.snap)
         new=self.root/"renamed.html"
         self.data["script"].rename(new)
-        self.assertEqual(load_project(path,{"script":new})["script"],new)
+        self.assertTrue(load_project(path,{"script":new})["script"].samefile(new))
         new.write_text("changed")
         with self.assertRaisesRegex(ValueError,"changed"):
             load_project(path,{"script":new})
