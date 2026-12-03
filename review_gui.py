@@ -26,7 +26,7 @@ except ImportError:
 
 def gui():
     root = tk.Tk()
-    root.title("Speech4Games 1.2 — Alignment & review")
+    root.title("Speech4Games 1.3 — Alignment & review")
     root.geometry("1240x850")
     root.minsize(900,600)
     root.columnconfigure(0, weight=1)
@@ -1024,6 +1024,18 @@ def gui():
     approve_button.pack(side="left",padx=3)
     mark_button=ttk.Button(project_bar,text="Review status…",command=mark_selected)
     mark_button.pack(side="left",padx=3)
+    def quality_manager():
+        data=state["data"]
+        if state["busy"] or not data or not data["audio"]:
+            messagebox.showinfo("Recording required","Analyze a WAV or open a saved recording project first.",parent=root)
+            return
+        from quality_gui import show_quality
+        stop()
+        def go(i):
+            flagged_only.set(False)
+            refresh(i)
+        show_quality(root,data,current,go,lambda i:commit(current().mark(i,"Needs review"),i))
+
     def production_manager():
         from production_gui import show_production
         stop()
@@ -1064,10 +1076,11 @@ def gui():
     tools_menu=tk.Menu(menu,tearoff=False)
     tools_menu.add_command(label="Production manager…",command=production_manager)
     tools_menu.add_command(label="Local speech verification…",command=recognition_manager)
+    tools_menu.add_command(label="Audio quality control…",command=quality_manager)
     menu.add_cascade(label="Tools",menu=tools_menu)
     help_menu=tk.Menu(menu,tearoff=False)
     help_menu.add_command(label="Quick guide",command=lambda:messagebox.showinfo("Quick guide","Analyze an HTML + WAV pair. Space previews; Enter approves and advances. Drag yellow handles or F2 to edit. Save projects with Ctrl+S. Export approved WAVs. Tools contains production and speech verification.",parent=root))
-    help_menu.add_command(label="About",command=lambda:messagebox.showinfo("About","Speech4Games 1.2\nFrom recorded dialogue to game-ready audio.\n\nAlign · Verify · Edit · Export\n\nLocal voice-over production for game developers.\nAutomatic alignment, non-destructive editing, review,\noptional offline speech recognition and production tracking.\n\nAdventure Creator script support · MIT license",parent=root))
+    help_menu.add_command(label="About",command=lambda:messagebox.showinfo("About","Speech4Games 1.3\nFrom recorded dialogue to game-ready audio.\n\nAlign · Verify · Edit · Export\n\nLocal voice-over production for game developers.\nAutomatic alignment, non-destructive editing, review,\noptional offline speech recognition, quality control and production tracking.\n\nAdventure Creator script support · MIT license",parent=root))
     menu.add_cascade(label="Help",menu=help_menu)
     root.configure(menu=menu)
     ttk.Checkbutton(project_bar,text="Export approved only",variable=approved_only).pack(side="right")

@@ -29,6 +29,10 @@ Tools > Production manager scans the full script and speech directory for the ch
 ## Optional speech verification
 Follow the README to install faster-whisper and a local model for the source application. Tools > Local speech verification displays recognized words, similarity and conservative reciprocal swaps. This never approves recordings. Confirm a swap and listen again. Recognized text is saved with the project and bound to original slot boundaries; changed boundaries invalidate evidence. Reopened evidence is read-only until reverified. Recognition is not bundled into the standalone core executable.
 
+## Audio quality control
+
+Open Tools > Audio quality control, configure targets and click Inspect audio. Review recording format, sample peaks, full-scale samples, RMS, quiet windows, long internal silence, possible region-edge activity and relative levels within a character. A warning is a reason to listen, not an automatic rejection. The defaults reflect a common studio target (48 kHz, mono, 24-bit PCM), not a Unity requirement. Set format targets to zero to disable them. Select a row to jump to the alignment editor or explicitly revoke approval by marking Needs review. Export CSV saves all measurements; it never replaces existing reports. Rescan after changing boundaries or assignments.
+
 ## Troubleshooting
 - Too few gaps: try a shorter minimum gap, a higher dB threshold, or record with more silence. Estimate mode is not actual detection.
 - Wrong order: listen to both clips and swap assignments if appropriate. Missing or extra takes may shift the entire alignment; re-record or correct the source when needed.

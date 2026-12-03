@@ -242,3 +242,6 @@ voiceover_inventory*.csv
 /models/
 
 *.s2a.bak
+
+# Private audio quality reports
+audio_quality*.csv

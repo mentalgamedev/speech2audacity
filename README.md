@@ -135,6 +135,18 @@ Approval selects a preferred take; approving a different take for the same line 
 
 The project format is now version 2. Version 1 projects open directly; saving writes the new format, which older builds cannot open. Back up your existing projects before upgrading. Recognition evidence is remapped only when exact audio boundaries remain intact.
 
+## Audio quality control (v1.3)
+
+Open **Tools > Audio quality control** after analyzing a WAV or opening a project. This optional, cancellable scan reads the original integer PCM audio once (plus source integrity checks); it does not slow normal alignment. It measures the entire recording and every current region at the same sample boundaries used by WAV export. It does not change the recording, normalize audio, change approvals, or block export.
+
+- Exact full-scale sample counts and sample peak/RMS in dBFS; full-scale samples can indicate clipping, but cannot prove clipping or its absence. Sample peaks are not true peaks.
+- Active RMS, percentage of quiet windows, longest internal quiet stretch, and activity at either region edge, using windows of up to 20 ms. Edge activity suggests checking for truncated speech; it is not proof.
+- Quiet-window 10th percentile as a **proxy** for background level, not a noise-floor measurement. Insufficient silence may raise it.
+- Active RMS differences from the median of the same character's non-rejected assigned takes (at least three qualifying takes); not a loudness or performance assessment.
+- Configurable format targets (default 48 kHz, mono, 24-bit; 0 disables a format check) and level/silence thresholds.
+
+Filter to warnings, inspect individual measurements, jump to a region or explicitly mark it Needs review, and export a complete CSV report. Thresholds are remembered locally. Results are session-local and must be rescanned after edits. The report measures the original source regions, not optional export processing, LUFS, intersample peaks, or actual spoken content. No extra dependencies. Keep reports containing private filenames outside public repositories.
+
 ## Development
 
     py -m unittest -v
