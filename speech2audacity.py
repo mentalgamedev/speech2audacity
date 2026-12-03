@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local AC script -> Audacity region labels. Python 3.10+."""
+"""Speech4Games: align, verify, edit and export game dialogue recordings."""
 from __future__ import annotations
 
 import argparse
@@ -290,9 +290,9 @@ def main():
         parser.exit(1, f"Error: {exc}\n")
 
 
-if __name__ == "__main__":
+def launch():
+    """Shared entry point for the current and legacy launchers."""
     import sys
-    sys.modules["speech2audacity"] = sys.modules[__name__]
     if "--smoke-test" in sys.argv:
         import tkinter as tk
         import review_gui, production_gui, recognition_gui
@@ -302,3 +302,9 @@ if __name__ == "__main__":
         root.destroy()
     else:
         main()
+
+
+if __name__ == "__main__":
+    import sys
+    sys.modules["speech2audacity"] = sys.modules[__name__]
+    launch()

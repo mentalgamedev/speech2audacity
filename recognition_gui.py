@@ -14,7 +14,7 @@ from timeline import load_settings,save_settings,settings_path
 
 def show_recognition(parent,data,get_snapshot,apply_swap,mark_review,selected_index=None,on_change=None):
     window=tk.Toplevel(parent)
-    window.title("speech2audacity — Local speech verification")
+    window.title("Speech4Games — Local speech verification")
     window.geometry("1100x710")
     window.minsize(800,500)
     window.transient(parent)

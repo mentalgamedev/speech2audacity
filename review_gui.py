@@ -26,7 +26,7 @@ except ImportError:
 
 def gui():
     root = tk.Tk()
-    root.title("speech2audacity 1.0 — alignment review")
+    root.title("Speech4Games 1.0 — Alignment & review")
     root.geometry("1240x850")
     root.minsize(900,600)
     root.columnconfigure(0, weight=1)
@@ -76,7 +76,7 @@ def gui():
     export_preferences={k:saved.get(k,v) for k,v in (("mono","0"),("bits","0"),("fade","0"),("existing","fail"))}
 
     state={"generation":0,"busy":False,"data":None,"visible":[]}
-    temp=tempfile.TemporaryDirectory(prefix="speech2audacity-")
+    temp=tempfile.TemporaryDirectory(prefix="Speech4Games-")
     preview_path=Path(temp.name)/"preview.wav"
     flagged_only=tk.BooleanVar(value=False)
     approved_only=tk.BooleanVar(value=True)
@@ -442,7 +442,7 @@ def gui():
         target=data["project_path"]
         if not target:
             p=filedialog.asksaveasfilename(defaultextension=".s2a",initialfile=data["script"].stem+".s2a",
-                                            filetypes=[("speech2audacity project","*.s2a")])
+                                            filetypes=[("Speech4Games project","*.s2a")])
             if not p: return False
             target=Path(p)
         try:
@@ -476,7 +476,7 @@ def gui():
                 return
             p=str(recovery_path)
         else:
-            p=filedialog.askopenfilename(filetypes=[("speech2audacity project","*.s2a *.bak")])
+            p=filedialog.askopenfilename(filetypes=[("Speech4Games project","*.s2a *.bak")])
             if not p: return
         overrides={}
         if relocate:
@@ -914,7 +914,7 @@ def gui():
     menu.add_cascade(label="Tools",menu=tools_menu)
     help_menu=tk.Menu(menu,tearoff=False)
     help_menu.add_command(label="Quick guide",command=lambda:messagebox.showinfo("Quick guide","Analyze an HTML + WAV pair. Space previews; Enter approves and advances. Drag yellow handles or F2 to edit. Save projects with Ctrl+S. Export approved WAVs. Tools contains production and speech verification.",parent=root))
-    help_menu.add_command(label="About",command=lambda:messagebox.showinfo("About","speech2audacity 1.0 release candidate\nLocal voice-over production · MIT license",parent=root))
+    help_menu.add_command(label="About",command=lambda:messagebox.showinfo("About","Speech4Games 1.0\nFrom recorded dialogue to game-ready audio.\n\nAlign · Verify · Edit · Export\n\nLocal voice-over production for game developers.\nAutomatic alignment, non-destructive editing, review,\noptional offline speech recognition and production tracking.\n\nAdventure Creator script support · MIT license",parent=root))
     menu.add_cascade(label="Help",menu=help_menu)
     root.configure(menu=menu)
     ttk.Checkbutton(project_bar,text="Export approved only",variable=approved_only).pack(side="right")

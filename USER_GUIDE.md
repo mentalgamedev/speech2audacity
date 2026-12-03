@@ -1,13 +1,20 @@
-# speech2audacity — User guide (1.0 release candidate)
+# Speech4Games — User guide
+
+From recorded dialogue to game-ready audio.
+
+**Align · Verify · Edit · Export**
+
+Speech4Games combines automated alignment, manual review, non-destructive audio editing, optional offline speech recognition, safe WAV export and production tracking in a single local application.
 
 ## First session
 1. Export an Adventure Creator HTML script sheet. Record exactly one take per line in sheet order, with clear pauses. A session can contain several characters. Bounce a single integer PCM WAV (16 or 24 bit; 48 kHz mono is a practical starting point).
-2. Open the source application with run_windows.bat (Python 3.12+), or extract the Windows build artifact and launch the executable. Select the HTML and WAV; leave Automatic mode selected and click Analyze.
+2. Open the source application with run_windows.bat (Python 3.12+), or extract the Speech4Games-windows build artifact and launch Speech4Games.exe. Select the HTML and WAV; leave Automatic mode selected and click Analyze.
 3. Listen to every line. The alignment is a proposal, not proof of correct dialogue. Select a row; Space plays/stops, Enter approves and plays the next visible row. F2 edits exact boundaries. S marks Needs review. Loop selected repeats a clip.
 4. Zoom with the wheel; Focus selected shows the selected region. Drag yellow handles to trim; Snap to silence is optional and Shift temporarily bypasses it. Swap assignment changes the filename/dialogue, not the audio order. Ctrl+Z and Ctrl+Shift+Z undo/redo while the table has focus.
 5. Save a .s2a project using Ctrl+S. Export WAVs defaults to approved lines only, with source sample rate, channels and depth preserved and no fades. Choose a separate folder first. Copy verified files into the correct AC Resources/Speech folder, keeping the exact expected filenames. Unity handles import. Alternatively export Audacity labels for further editing.
 
 ## Projects and recovery
+Existing .s2a projects and the original settings location remain compatible with the earlier speech2audacity versions.
 The project references the original HTML and WAV, and stores timing, assignments, states, and recognized text when available. It does not copy audio. Explicit saves keep the previous version as .s2a.bak. Every 30 seconds the app attempts an automatic recovery save if the active review has unsaved changes. File > Open last recovery opens the most recent recovery as an unsaved project; it can be older than the last manual save. Only one recovery file per local user is retained. Recovery is not a substitute for saving. File > Open project can open a backup; saving will prompt for a new filename.
 
 Move the project and source files together to preserve relative paths. If the source paths are no longer valid, File > Open with relocated sources lets you select the original files. SHA-256 fingerprints must match; a new recording or changed script needs reanalysis. Save the relocated project to retain its new paths. Export destination paths may also need updating after a move.

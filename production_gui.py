@@ -14,7 +14,7 @@ from timeline import load_settings, save_settings, settings_path
 
 def show_production(parent,initial_script="",initial_directory=""):
     window=tk.Toplevel(parent)
-    window.title("speech2audacity — Production manager")
+    window.title("Speech4Games — Production manager")
     window.geometry("1150x740")
     window.minsize(850,550)
     window.columnconfigure(0,weight=1)

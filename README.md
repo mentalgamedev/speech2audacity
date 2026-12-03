@@ -1,20 +1,46 @@
-# speech2audacity
+# Speech4Games
 
-**1.0 release candidate** · [User guide](USER_GUIDE.md)
+**From recorded dialogue to game-ready audio.**
 
-A local voice-over production tool: align Adventure Creator HTML script sheets to recorded speech, review/edit regions, and export individual WAV files or Audacity labels. No cloud services or mandatory third-party Python packages. Optional local speech recognition is available.
+**Align · Verify · Edit · Export**
+
+Speech4Games is a free, open-source, local voice-over production tool for game developers and recording teams. It turns a continuous recording session into individually named, reviewable dialogue assets and helps organize a project's entire voice-over workload.
+
+Adventure Creator for Unity is the currently supported script-sheet format. Audacity is optional, not required. The core workflow requires no cloud services, paid APIs, or mandatory third-party Python packages; local speech recognition is an optional extension.
+
+## Four stages, one workflow
+
+| Stage | What Speech4Games does |
+| --- | --- |
+| **1. Align** | Match recorded speech to the expected script using silence detection, adaptive audio analysis and dialogue-length heuristics. |
+| **2. Verify** | Listen to clips, inspect warnings, compare recognized speech with dialogue using optional local Whisper, and approve individual recordings. |
+| **3. Edit** | Adjust region boundaries, snap to silence, correct assignments, loop playback, and undo/redo review changes without modifying the source recording. |
+| **4. Export** | Produce correctly named WAV assets or Audacity labels, with optional audio conversion and safe existing-file handling. |
+
+The production manager supports all four stages: scan a game's speech directory, see per-character coverage, find missing or ambiguous files, generate recording batches, and export a CSV inventory. Save and reopen session projects, preserve previous versions and recover unsaved edits.
 
 ## Quick start (Windows)
 
-Install Python 3.12 or newer from python.org (with Tcl/Tk). Download or clone this repository. Open a terminal in its folder and run:
+### Standalone application
 
-    py speech2audacity.py
+Open the repository's [Actions](../../actions) page, choose a successful **Windows executable** workflow run, and download the **Speech4Games-windows** artifact. Extract it and launch `Speech4Games.exe`. No Python installation is needed for the core executable. GitHub may require sign-in to download artifacts. Optional Whisper recognition currently requires the source installation below.
 
-Choose the AC HTML script and a WAV containing the recorded lines in the exact script order. Mixed characters are supported. Select **Analyze** in Automatic mode. Review the regions in the table, click the RMS envelope to select a region, and on Windows use **Play selected** to listen. Use **Flagged only** to filter heuristic warnings. Use **Edit region** (F2) to adjust start/end seconds without overlapping neighboring regions; **Reset edits** restores the original analysis. Double-click or press Space to preview a selected line on Windows. Enter approves and advances. Preview uses 16-bit PCM for compatibility, but audio export preserves the original PCM samples. Choose **Export WAVs** to export eligible regions directly to an existing output folder, or **Export labels** to save the TXT file for Audacity. The WAV exporter preflights all names and defaults to refusing existing files; skip and explicitly confirmed replace modes are available. The GUI exports approved rows only by default, regardless of the visible table filter. Without a WAV, the tool creates placeholder regions. Estimate only distributes labels by estimated line lengths when a WAV is selected.
+### Run from source
 
-In Audacity, open the WAV, then **File > Import > Labels** and select the TXT. Verify the spoken content and adjust label boundaries. Use **Export Audio > Multiple Files > Labels > Using Label/Track Name** to generate WAV files with the exact AC filenames.
+Install Python 3.12 or newer from python.org (with Tcl/Tk). Download or clone this repository, then double-click `run_windows.bat` or run:
 
-On macOS/Linux use python3 instead of py; Linux may require python3-tk. GUI has not been tested on all platforms.
+    py speech4games.py
+
+### Your first recording session
+
+1. Export an Adventure Creator HTML script sheet. Record one take per line in script order, with clear pauses, and bounce the session as one integer PCM WAV. Mixed characters are supported.
+2. Select the HTML and WAV in Speech4Games. Choose **Analyze** in Automatic mode. Click any detected region in the waveform or table to review it.
+3. Listen to the clips, inspect flagged lines, adjust boundaries or swap assignments as needed. Space previews/stops playback; Enter approves and advances. Save the session as a project with Ctrl+S.
+4. Choose **Export WAVs** to create individual game-ready assets, or **Export labels** for further editing in Audacity. The GUI defaults to exporting approved lines only, and refuses to overwrite existing files unless you explicitly change that policy.
+
+Without a WAV, the tool creates placeholder regions. Estimate mode is not actual speech detection. In Audacity, open the WAV and use **File > Import > Labels** to load the generated TXT. After verifying the content, use **Export Audio > Multiple Files > Labels > Using Label/Track Name**.
+
+For detailed instructions see the [user guide](USER_GUIDE.md). On macOS/Linux use python3 instead of py; Linux may require python3-tk. In-app playback is currently Windows-only.
 
 ## Timeline and rapid review
 
@@ -22,7 +48,7 @@ On macOS/Linux use python3 instead of py; Linux may require python3-tk. GUI has 
 - Drag its yellow start/end handles, or use F2 to enter exact times. Neighboring regions cannot be crossed.
 - Zoom with the mouse wheel or Zoom buttons; pan with the horizontal scrollbar; Fit all resets the view.
 - On Windows, **Play onward** plays successive visible rows (the flagged-only filter is respected); Stop cancels the sequence. Double-click or Space previews one region.
-- Input paths, alignment settings and the last output directory are remembered locally on normal exit (Windows: %APPDATA%/speech2audacity/settings.json). Save a .s2a project to retain manual edits, assignments and review states across sessions.
+- Input paths, alignment settings and the last output directory are remembered locally on normal exit (Windows: %APPDATA%/speech2audacity/settings.json). Save a .s2a project to retain manual edits, assignments and review states across sessions. The legacy settings directory name is retained for compatibility.
 
 ## Assignment correction and projects
 
@@ -34,11 +60,11 @@ Use **Approve & next** (Enter) to approve a line and play the next visible row o
 
 ## Audio controls and export
 
-The timeline now displays a signed PCM peak envelope. Playback shows an approximate timer-based playhead on Windows; **Loop selected** repeats the current region until Stop. Space toggles playback when the table has focus. Enable **Snap to silence** to snap dragged boundaries to a quiet RMS frame within 150 ms (hold Shift to bypass). The neighbor constraints still apply. The snap threshold is -45 dBFS.
+The timeline displays a signed PCM peak envelope. Playback shows an approximate timer-based playhead on Windows; **Loop selected** repeats the current region until Stop. Space toggles playback when the table has focus. Enable **Snap to silence** to snap dragged boundaries to a quiet RMS frame within 150 ms (hold Shift to bypass). The neighbor constraints still apply. The snap threshold is -45 dBFS.
 
 WAV export offers optional averaging of channels to mono, 16/24/32-bit PCM (0 preserves source depth), and short linear fade-in/out (milliseconds per edge, limited to half the clip). Sample rate is always preserved. Bit-depth reduction uses rounding without dither. Export defaults to refusing existing files; Skip leaves existing matches untouched and Replace requires confirmation. Replacement is atomic per file, not transactional for the entire batch; completed replacements are not backed up or rolled back if a later replacement fails. Export options other than overwrite policy are remembered locally. Audacity label export remains unchanged.
 
-## Production manager (v0.8)
+## Production manager
 
 Open **Tools > Production manager**. Select a complete Adventure Creator HTML script sheet and the Unity speech directory for the relevant language. Scan to see per-character and overall file coverage. The manager never modifies audio.
 
@@ -52,7 +78,7 @@ Subfolder scanning is optional and nested matches are deliberately flagged becau
 
 Filter by character, status or search text. Export a full CSV inventory and orphan list. **Create recording batches** generates HTML sheets containing only Missing dialogue for the selected character/search, optionally separated by character, with 1–400 lines per sheet (100 by default). These sheets preserve exact IDs, filename stems and source order within each batch and can be opened directly in the existing alignment editor. Existing batch/report files are never overwritten. Check/Duplicate rows are excluded from missing-only batches. Keep generated sheets and reports outside the public repository. Multiple sessions can be represented by individual batch HTML and .s2a projects; the dashboard is regenerated from disk rather than maintaining a second approval database.
 
-## Optional local speech verification (v0.9)
+## Optional local speech verification
 
 The source application can optionally use faster-whisper to transcribe individual audio slots and compare recognized text against the expected script. The default installation and all existing features still work without it. No audio or script text is sent to a service, and expected dialogue is not supplied as a recognition prompt.
 
@@ -71,15 +97,15 @@ Backend documentation: https://github.com/SYSTRAN/faster-whisper
 
 ## Standalone Windows build
 
-The Windows build workflow runs on main pushes and version tags, or manually from GitHub Actions. It runs tests, freezes the application, smoke-tests Tk and imports, and uploads an executable with documentation and SHA-256 checksum. Download the resulting artifact and extract it, then launch speech2audacity.exe. Python is not needed on the target machine. The executable is unsigned; Windows may show a SmartScreen warning. The source launcher remains available.
+The Windows build workflow runs on main pushes and version tags, or manually from GitHub Actions. It runs tests, freezes the application, smoke-tests Tk and imports, and uploads an executable with documentation and SHA-256 checksum. Download the resulting artifact and extract it, then launch Speech4Games.exe. Python is not needed on the target machine. The executable is unsigned; Windows may show a SmartScreen warning. The source launcher remains available.
 
 ## CLI
 
-    py speech2audacity.py "script.html" --audio "recording.wav"
-    py speech2audacity.py "script.html" --audio "recording.wav" --threshold -30 --min-gap 0.2
-    py speech2audacity.py "script.html" --duration 118
-    py speech2audacity.py "script.html" --character "Speaker A" --audio "speaker-a.wav"
-    py speech2audacity.py --help
+    py speech4games.py "script.html" --audio "recording.wav"
+    py speech4games.py "script.html" --audio "recording.wav" --threshold -30 --min-gap 0.2
+    py speech4games.py "script.html" --duration 118
+    py speech4games.py "script.html" --character "Speaker A" --audio "speaker-a.wav"
+    py speech4games.py --help
 
 The default output is script_labels.txt beside the script. Existing files are protected in the CLI unless --overwrite is specified. The GUI uses a save dialog with overwrite confirmation.
 
@@ -87,7 +113,11 @@ The default output is script_labels.txt beside the script. Existing files are pr
 
 Automatic mode (the GUI and CLI default) estimates thresholds from the recording, evaluates up to eight distinct threshold/gap configurations, and ranks ordered segmentations using expected line lengths, missed audible frames and boundary quietness. Manual mode remains available (CLI: provide --threshold or --min-gap). The review interface shows duration anomalies, alternative boundaries and other heuristic flags. These flags are NOT calibrated confidence or verification of spoken words. No flags does not mean a match is correct. The editable region timeline displays signed minimum/maximum PCM peaks from short cached sample blocks (combined channels); it is not a sample-accurate editor. In-app audio preview is currently Windows-only; use Audacity to listen on other platforms. The deterministic alignment itself does not recognize words; the optional local speech verifier is separate. The WAV must contain one take per line in script order (or filtered character order), without overlapping speech. Missing/repeated takes can misassign all subsequent labels even if the count is right. Always listen and verify. The tool refuses to guess when there are too few candidate gaps. Try shorter minimum silence, a higher threshold (e.g. -30), or estimated labels. A lower threshold helps retain quiet speech. Long pauses between lines improve results.
 
-Use integer PCM WAV (16 or 24 bit recommended; Python 3.12+ supports extensible PCM). Float WAV is not supported. The tool never edits the recording. Direct WAV export defaults to preserving sample rate, channel count and integer PCM bit depth. Optional mono conversion, bit-depth conversion and fades are described below. It does not normalize, resample, or copy ancillary WAV metadata. Use a separate output folder and verify the speech content before importing the files into your game. It preserves filename spaces and script order and rejects duplicate names.
+Use integer PCM WAV (16 or 24 bit recommended; Python 3.12+ supports extensible PCM). Float WAV is not supported. The tool never edits the recording. Direct WAV export defaults to preserving sample rate, channel count and integer PCM bit depth. Optional mono conversion, bit-depth conversion and fades are described in Audio controls and export. It does not normalize, resample, or copy ancillary WAV metadata. Use a separate output folder and verify the speech content before importing the files into your game. It preserves filename spaces and chronological region order, uses the current reviewed assignments, and rejects duplicate names.
+
+## Compatibility with the original project
+
+Speech4Games was originally named speech2audacity. Existing .s2a projects, backups, recovery data, settings and the legacy Python entry point remain compatible. The new recommended entry point is speech4games.py. No project conversion is required.
 
 ## Development
 
