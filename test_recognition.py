@@ -13,9 +13,9 @@ from recognition import normalize,similarity,compare,transcribe_slots,LocalWhisp
 
 class RecognitionTests(unittest.TestCase):
     def setUp(self):
-        self.lines=[Line("1","A","Nobody wants to end up like Zetta","A1"),
+        self.lines=[Line("1","A","The train will depart from platform seven","A1"),
                     Line("2","A","Right","A2"),
-                    Line("3","B","Back to monitoring","B3")]
+                    Line("3","B","Check the timetable","B3")]
         self.snap=Snapshot.initial(Review(Region(i,i+1,l.name),()) for i,l in enumerate(self.lines))
 
     def test_normalization(self):
@@ -24,7 +24,7 @@ class RecognitionTests(unittest.TestCase):
         self.assertEqual(similarity("Right",""),0.)
 
     def test_reciprocal_swap(self):
-        transcripts={0:"Right.",1:"Nobody wants to end up like Zetta.",2:"Back to monitoring"}
+        transcripts={0:"Right.",1:"The train will depart from platform seven.",2:"Check the timetable"}
         results=compare(self.snap,self.lines,transcripts)
         self.assertEqual([r.partner for r in results],[1,0,None])
         fixed=self.snap.swap(0,1)
