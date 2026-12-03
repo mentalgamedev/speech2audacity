@@ -14,6 +14,7 @@ import tempfile
 import unicodedata
 
 from audio_export import preview_wav
+from project import UNASSIGNED
 
 
 def normalize(text):
@@ -46,14 +47,16 @@ def compare(snapshot,lines,transcripts,window=8):
     transcripts or duplicate normalized script text. Approved/missing slots
     are never swap candidates.
     """
-    expected=[snapshot.line(lines,i).text for i in range(len(snapshot.slots))]
+    expected=[snapshot.line(lines,i).text if a!=UNASSIGNED else "" for i,a in enumerate(snapshot.assignments)]
     n=len(expected)
     scores={}
     for i,text in transcripts.items():
         if type(i) is not int or not 0<=i<n: raise ValueError("Invalid transcript index.")
         if not isinstance(text,str): raise ValueError("Transcript must be text.")
         scores[i]=similarity(expected[i],text)
-    eligible={i for i in scores if snapshot.states[i] not in ("Approved","Missing")
+    eligible={i for i in scores if snapshot.assignments[i]!=UNASSIGNED
+              and snapshot.assignments.count(snapshot.assignments[i])==1
+              and snapshot.states[i] not in ("Approved","Missing")
               and normalize(transcripts[i]) and scores[i]<.75}
     best={}
     for i in sorted(eligible):
@@ -74,6 +77,7 @@ def compare(snapshot,lines,transcripts,window=8):
     return tuple(Finding(i,expected[i],transcripts[i],scores[i],
                          "Possible swap" if i in partners else
                          "No transcript" if not normalize(transcripts[i]) else
+                         "Unassigned audio" if snapshot.assignments[i]==UNASSIGNED else
                          "Text matches" if scores[i]>=.85 else "Check wording",
                          partners.get(i))
                  for i in sorted(transcripts))

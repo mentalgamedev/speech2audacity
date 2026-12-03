@@ -8,14 +8,14 @@ import tempfile
 import threading
 import time
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 import wave
 
 from speech2audacity import read_script, rms_frames, estimate, write_labels
 from alignment import auto_fit, manual_fit, Review
 from audio_export import edit_region, export_wavs, preview_wav
 from timeline import View, drag_bounds, load_settings, save_settings, settings_path
-from project import Snapshot, History, fingerprint, save_project, load_project, STATES, valid_evidence, project_inputs
+from project import Snapshot, History, fingerprint, save_project, load_project, STATES, valid_evidence, project_inputs, UNASSIGNED, free_takes
 from audio_tools import cached_pcm, snap_time, ExportOptions, export_processed
 
 try:
@@ -26,7 +26,7 @@ except ImportError:
 
 def gui():
     root = tk.Tk()
-    root.title("Speech4Games 1.1 — Alignment & review")
+    root.title("Speech4Games 1.2 — Alignment & review")
     root.geometry("1240x850")
     root.minsize(900,600)
     root.columnconfigure(0, weight=1)
@@ -42,7 +42,7 @@ def gui():
     for key,var in values.items():
         if key in saved:
             var.set(saved[key])
-    if values["mode"].get() not in ("Automatic","Manual","Estimate only"):
+    if values["mode"].get() not in ("Automatic","Manual","Estimate only","Free takes"):
         values["mode"].set("Automatic")
     for row,(key,label,types) in enumerate((
         ("script","AC script HTML",[("HTML","*.html *.htm")]),
@@ -58,7 +58,7 @@ def gui():
     settings=ttk.Frame(form)
     settings.grid(row=3,column=0,columnspan=3,sticky="ew",pady=(8,0))
     ttk.Label(settings,text="Mode").pack(side="left")
-    ttk.Combobox(settings,textvariable=values["mode"],values=("Automatic","Manual","Estimate only"),
+    ttk.Combobox(settings,textvariable=values["mode"],values=("Automatic","Manual","Estimate only","Free takes"),
                  state="readonly",width=14).pack(side="left",padx=6)
     for key,label in (("threshold","dBFS"),("gap","Gap s"),("leading","Lead s"),
                       ("trailing","Tail s"),("interval","Estimate s")):
@@ -280,6 +280,9 @@ def gui():
     def row_flags(i):
         snap=current()
         flags=list(snap.slots[i].flags)
+        assignment=snap.assignments[i]
+        if assignment==UNASSIGNED: flags.append("Unassigned audio")
+        elif snap.assignments.count(assignment)>1: flags.append("Alternative take")
         if i in state["data"].get("suggestions",{}):
             flags.append("Possible adjacent swap")
         return flags
@@ -310,11 +313,12 @@ def gui():
         data=state["data"]
         if not data: return
         snap=current()
-        approved=snap.states.count("Approved")
-        missing=snap.states.count("Missing")
+        plan=snap.plan_export(data["lines"])
+        approved,missing=plan.approved,plan.missing
         unsaved=" *unsaved*" if dirty(data) else ""
         name=data["project_path"].name if data["project_path"] else data["script"].name
-        status.set(f"{name}{unsaved} · {approved}/{len(snap.slots)} approved · {missing} missing · "
+        status.set(f"{name}{unsaved} · {approved}/{len(data['lines'])} lines approved · {missing} missing · "
+                   f"{len(snap.slots)} audio regions · {plan.unassigned} unassigned · {plan.ambiguous} unresolved takes · "
                    f"{len(data['suggestions'])//2} possible swaps. Words not verified automatically. "
                    +data.get("timing",""))
 
@@ -410,6 +414,133 @@ def gui():
         dialog.bind("<Return>",lambda e:apply())
         dialog.bind("<Escape>",lambda e:dialog.destroy())
 
+    def mark_take(i,status):
+        snap=current()
+        if status=="Approved":
+            assignment=snap.assignments[i]
+            if assignment==UNASSIGNED:
+                messagebox.showinfo("Assignment required","Assign this audio to a script line first (Edit > Assign dialogue).",parent=root)
+                return False
+            if any(j!=i and a==assignment and snap.states[j]=="Approved" for j,a in enumerate(snap.assignments)):
+                if not messagebox.askyesno("Choose preferred take","Approve this take instead of the currently approved take? The previous approval will become Needs review.",parent=root):
+                    return False
+        commit(snap.mark(i,status),i)
+        return True
+
+    def assign_selected():
+        i=selected_index()
+        if i is None:return
+        data=state["data"]
+        snap=current()
+        lines=data["lines"]
+        counts=snap.groups(len(lines))
+        dialog=tk.Toplevel(root)
+        dialog.title("Assign dialogue / choose alternative take")
+        dialog.transient(root)
+        dialog.grab_set()
+        ttk.Label(dialog,text="Choose the script line spoken in this audio region. Existing assignments are retained as alternative takes.",wraplength=620,padding=10).pack()
+        query=tk.StringVar()
+        ttk.Entry(dialog,textvariable=query,width=75).pack(padx=10,pady=4)
+        listing=tk.Listbox(dialog,width=95,height=16,exportselection=False)
+        listing.pack(padx=10,pady=4,fill="both",expand=True)
+        visible=[]
+        def update(*_):
+            listing.delete(0,"end")
+            visible.clear()
+            needle=query.get().strip().casefold()
+            if not needle or needle in "unassigned":
+                visible.append(UNASSIGNED)
+                listing.insert("end","(Unassigned — exclude audio)")
+            for j,line in enumerate(lines):
+                label=f"{line.name} | {line.character} | {line.text} | {len(counts[j])} active take(s)"
+                if needle in label.casefold():
+                    visible.append(j)
+                    listing.insert("end",label)
+            if snap.assignments[i] in visible:
+                k=visible.index(snap.assignments[i])
+                listing.selection_set(k)
+                listing.see(k)
+        def apply():
+            choice=listing.curselection()
+            if not choice:return
+            a=visible[choice[0]]
+            dialog.destroy()
+            commit(snap.assign(i,a,len(lines)),i)
+        query.trace_add("write",update)
+        ttk.Button(dialog,text="Assign",command=apply).pack(pady=8)
+        listing.bind("<Double-1>",lambda e:apply())
+        dialog.bind("<Escape>",lambda e:dialog.destroy())
+        update()
+
+    def split_selected():
+        i=selected_index()
+        if i is None:return
+        r=current().slots[i].region
+        t=simpledialog.askfloat("Split region","Split at absolute recording time (seconds):",initialvalue=round((r.start+r.end)/2,6),parent=root)
+        if t is None:return
+        try: commit(current().split(i,t),i)
+        except ValueError as exc: messagebox.showerror("Cannot split",str(exc),parent=root)
+
+    def merge_selected():
+        i=selected_index()
+        if i is None:return
+        if i+1>=len(current().slots):
+            messagebox.showinfo("Cannot merge","No following chronological region.",parent=root)
+            return
+        if messagebox.askyesno("Merge regions","Merge this and the next chronological audio region, including the silence between them? Different script assignments will be cleared.",parent=root):
+            commit(current().merge_next(i),i)
+
+    def remove_selected():
+        i=selected_index()
+        if i is not None and messagebox.askyesno("Remove region","Remove this region from the session? The original recording will not be modified.",parent=root):
+            commit(current().remove(i),min(i,len(current().slots)-2))
+
+    def add_region():
+        data=state["data"]
+        if not data or state["busy"]:return
+        start=simpledialog.askfloat("Add unassigned region","Start time (seconds):",initialvalue=0.,parent=root)
+        if start is None:return
+        end=simpledialog.askfloat("Add unassigned region","End time (seconds):",initialvalue=min(data["duration"],start+1),parent=root)
+        if end is None:return
+        try:
+            snap,i=current().insert(start,end,data["duration"])
+            commit(snap,i)
+        except ValueError as exc:messagebox.showerror("Cannot add region",str(exc),parent=root)
+
+    def script_coverage():
+        data=state["data"]
+        if not data or state["busy"]:return
+        snap=current()
+        dialog=tk.Toplevel(root)
+        dialog.title("Script coverage and alternative takes")
+        dialog.geometry("950x520")
+        dialog.transient(root)
+        dialog.grab_set()
+        tree=ttk.Treeview(dialog,columns=("name","text","takes","status"),show="headings")
+        for key,label,width in (("name","Expected filename",160),("text","Dialogue",480),("takes","Active takes",90),("status","Coverage",140)):
+            tree.heading(key,text=label)
+            tree.column(key,width=width)
+        scroll=ttk.Scrollbar(dialog,orient="vertical",command=tree.yview)
+        tree.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right",fill="y")
+        tree.pack(fill="both",expand=True,padx=10,pady=10)
+        groups=snap.groups(len(data["lines"]))
+        for a,line in enumerate(data["lines"]):
+            indices=groups[a]
+            status="Missing" if not indices else "Approved" if any(snap.states[i]=="Approved" for i in indices) else "Choose take" if len(indices)>1 else "Pending review"
+            tree.insert("","end",iid=str(a),values=(line.name,line.text,len(indices),status))
+        def go():
+            choice=tree.selection()
+            if not choice:return
+            indices=groups[int(choice[0])]
+            if not indices:return
+            i=next((i for i in indices if snap.states[i]=="Approved"),indices[0])
+            dialog.destroy()
+            flagged_only.set(False)
+            refresh(i)
+        tree.bind("<Double-1>",lambda e:go())
+        ttk.Button(dialog,text="Go to first/preferred take",command=go).pack(pady=5)
+
     def mark_selected(status=None,advance=False):
         i=selected_index()
         if i is None: return
@@ -426,10 +557,10 @@ def gui():
                 if value.get()=="Missing" and not messagebox.askyesno("Mark missing",
                     "Exclude this line from exports? Its audio slot is retained for reassignment."):
                     return
-                commit(current().mark(i,value.get()),i)
+                mark_take(i,value.get())
             ttk.Button(dialog,text="Apply",command=apply).pack(pady=8)
             return
-        commit(current().mark(i,status),i)
+        if not mark_take(i,status):return
         if advance:
             next_row=next((x for x in table.get_children() if int(x)>i),None)
             if next_row is not None:
@@ -608,7 +739,13 @@ def gui():
                 levels,step,duration=(pcm.levels,pcm.step,pcm.duration) if pcm else ([],0.02,0)
                 decoded=time.perf_counter()
                 mode=snapshot["mode"]
-                if not audio or mode=="Estimate only":
+                if mode=="Free takes" and not audio:
+                    raise ValueError("Free takes mode requires a WAV recording.")
+                if mode=="Free takes":
+                    free=free_takes(levels,step,duration,float(snapshot["threshold"]),float(snapshot["gap"]),float(snapshot["leading"]),float(snapshot["trailing"]))
+                    reviews=free.slots
+                    summary="Free takes: audio detected without script assignments."
+                elif not audio or mode=="Estimate only":
                     regions=estimate(lines,duration if audio else None,float(snapshot["interval"]))
                     reviews=tuple(Review(r,("Estimated position",)) for r in regions)
                     summary="Estimated positions only."
@@ -621,7 +758,7 @@ def gui():
                     reviews=result.reviews
                     summary=(f"{result.alternatives} candidate fits; selected {result.threshold:g} dBFS, "
                              f"{result.min_gap:g}s gap.")
-                original=Snapshot.initial(reviews)
+                original=free if mode=="Free takes" else Snapshot.initial(reviews)
                 finished=time.perf_counter()
                 timing=(f"Analyzed in {finished-started:.2f}s (input/audio {decoded-started:.2f}s, alignment {finished-decoded:.2f}s)"
                         + (" · reused audio analysis" if reused else ""))
@@ -916,6 +1053,13 @@ def gui():
     edit_menu.add_command(label="Redo",command=redo)
     edit_menu.add_command(label="Swap assignment…",command=swap_selected)
     edit_menu.add_command(label="Review status…",command=mark_selected)
+    edit_menu.add_separator()
+    edit_menu.add_command(label="Assign dialogue / alternative take…",command=assign_selected)
+    edit_menu.add_command(label="Split selected region…",command=split_selected)
+    edit_menu.add_command(label="Merge with next region…",command=merge_selected)
+    edit_menu.add_command(label="Add unassigned region…",command=add_region)
+    edit_menu.add_command(label="Remove selected region…",command=remove_selected)
+    edit_menu.add_command(label="Script coverage…",command=script_coverage)
     menu.add_cascade(label="Edit",menu=edit_menu)
     tools_menu=tk.Menu(menu,tearoff=False)
     tools_menu.add_command(label="Production manager…",command=production_manager)
@@ -923,7 +1067,7 @@ def gui():
     menu.add_cascade(label="Tools",menu=tools_menu)
     help_menu=tk.Menu(menu,tearoff=False)
     help_menu.add_command(label="Quick guide",command=lambda:messagebox.showinfo("Quick guide","Analyze an HTML + WAV pair. Space previews; Enter approves and advances. Drag yellow handles or F2 to edit. Save projects with Ctrl+S. Export approved WAVs. Tools contains production and speech verification.",parent=root))
-    help_menu.add_command(label="About",command=lambda:messagebox.showinfo("About","Speech4Games 1.1\nFrom recorded dialogue to game-ready audio.\n\nAlign · Verify · Edit · Export\n\nLocal voice-over production for game developers.\nAutomatic alignment, non-destructive editing, review,\noptional offline speech recognition and production tracking.\n\nAdventure Creator script support · MIT license",parent=root))
+    help_menu.add_command(label="About",command=lambda:messagebox.showinfo("About","Speech4Games 1.2\nFrom recorded dialogue to game-ready audio.\n\nAlign · Verify · Edit · Export\n\nLocal voice-over production for game developers.\nAutomatic alignment, non-destructive editing, review,\noptional offline speech recognition and production tracking.\n\nAdventure Creator script support · MIT license",parent=root))
     menu.add_cascade(label="Help",menu=help_menu)
     root.configure(menu=menu)
     ttk.Checkbutton(project_bar,text="Export approved only",variable=approved_only).pack(side="right")
@@ -940,6 +1084,8 @@ def gui():
     table.bind("<Control-Shift-Z>",lambda e:(redo(),"break")[1])
     root.bind("<Control-s>",lambda e:save_current())
     table.bind("<F2>",lambda e:edit_selected())
+    table.bind("<F3>",lambda e:(assign_selected(),"break")[1])
+    table.bind("<F4>",lambda e:(split_selected(),"break")[1])
     canvas.bind("<Configure>",draw)
     canvas.bind("<Button-1>",select_canvas)
     canvas.bind("<B1-Motion>",drag_canvas)
