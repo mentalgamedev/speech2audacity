@@ -5,6 +5,7 @@ from pathlib import Path
 import queue
 import threading
 import tkinter as tk
+from ui_theme import configure_tags, active_palette
 from tkinter import ttk, filedialog, messagebox
 
 from speech2audacity import read_script
@@ -14,6 +15,7 @@ from timeline import load_settings, save_settings, settings_path
 
 def show_production(parent,initial_script="",initial_directory=""):
     window=tk.Toplevel(parent)
+    window.configure(background=active_palette(parent).background)
     window.title("Speech4Games — Production manager")
     window.geometry("1150x740")
     window.minsize(850,550)
@@ -80,8 +82,7 @@ def show_production(parent,initial_script="",initial_directory=""):
         return tree
     characters=tree_with_scroll(left,(("actor","Character",125),("done","Present / total",95)))
     table=tree_with_scroll(right,(("actor","Character",110),("name","Expected file",150),("status","Status",75),("text","Dialogue / file",230),("detail","Details",210)))
-    for tag,color in (("Present","#176946"),("Missing","#9d3030"),("Check","#a76010"),("Duplicate","#a76010"),("Orphan","#77559a")):
-        table.tag_configure(tag,foreground=color)
+    configure_tags(table)
     ttk.Label(window,textvariable=detail,padding=10,wraplength=1050).grid(row=5,column=0,sticky="ew")
 
     def buttons():

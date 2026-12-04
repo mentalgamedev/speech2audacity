@@ -5,6 +5,7 @@ from pathlib import Path
 import queue
 import threading
 import tkinter as tk
+from ui_theme import configure_tags, active_palette
 from tkinter import filedialog,messagebox,ttk
 
 from recognition import LocalWhisper, compare, transcribe_slots
@@ -14,6 +15,7 @@ from timeline import load_settings,save_settings,settings_path
 
 def show_recognition(parent,data,get_snapshot,apply_swap,mark_review,selected_index=None,on_change=None):
     window=tk.Toplevel(parent)
+    window.configure(background=active_palette(parent).background)
     window.title("Speech4Games — Local speech verification")
     window.geometry("1100x710")
     window.minsize(800,500)
@@ -66,7 +68,7 @@ def show_recognition(parent,data,get_snapshot,apply_swap,mark_review,selected_in
     scroll=ttk.Scrollbar(frame,orient="vertical",command=table.yview)
     scroll.grid(row=0,column=1,sticky="ns")
     table.configure(yscrollcommand=scroll.set)
-    table.tag_configure("warn",foreground="#a76010")
+    configure_tags(table)
     ttk.Label(window,textvariable=detail,padding=10,wraplength=1050).grid(row=4,column=0,sticky="ew")
     controls=ttk.Frame(window,padding=10)
     controls.grid(row=5,column=0,sticky="ew")

@@ -322,12 +322,8 @@ def launch():
     """Shared entry point for the current and legacy launchers."""
     import sys
     if "--smoke-test" in sys.argv:
-        import tkinter as tk
         import review_gui, production_gui, recognition_gui, quality_gui
-        root = tk.Tk()
-        root.withdraw()
-        root.update_idletasks()
-        root.destroy()
+        review_gui.gui(smoke_test=True)
     else:
         main()
 

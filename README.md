@@ -147,6 +147,14 @@ Open **Tools > Audio quality control** after analyzing a WAV or opening a projec
 
 Filter to warnings, inspect individual measurements, jump to a region or explicitly mark it Needs review, and export a complete CSV report. Thresholds are remembered locally. Results are session-local and must be rescanned after edits. The report measures the original source regions, not optional export processing, LUFS, intersample peaks, or actual spoken content. No extra dependencies. Keep reports containing private filenames outside public repositories.
 
+## Desktop interface (v1.4)
+
+The default dark theme and optional light theme are shared by the alignment editor, production manager, speech verification and audio quality tools. Theme and advanced-settings visibility are remembered locally. Native OS dialogs may keep their system appearance.
+
+The main editor has distinct input, project, transport, timeline, review and export controls. Advanced alignment settings collapse by default; Manual and Free takes reveal them automatically. Review filters and multi-word filename/dialogue/character search (Ctrl+F) help navigate large sessions. Clear restores the full list. Playback and approve-and-next operate on visible rows; filters never change the export plan. A progress indicator reports approved script lines, missing dialogue and unresolved alternative takes, rather than counting audio regions as finished lines.
+
+The Windows executable smoke test now constructs the actual main editor and exercises both themes and the advanced-settings panel. It is not a substitute for interactive Windows playback and editing tests.
+
 ## Development
 
     py -m unittest -v

@@ -17,6 +17,10 @@ Speech4Games combines automated alignment, manual review, non-destructive audio 
 
 Use Free takes mode when the number of recordings does not match the script. It detects audio regions without assigning dialogue. Use F3 to assign a script line; multiple audio regions can share a line. Approve only the preferred take. F4 splits a region, Edit > Merge with next includes both regions and their intervening silence, and Edit > Add/Remove region lets you correct missing detections and interruptions. These edits are undoable and do not modify audio. Edit > Script coverage lists missing lines and unresolved alternatives. Unassigned, rejected, and unresolved duplicate takes cannot accidentally export. Version 1 projects open unchanged; new saves use version 2 and are not readable by older versions.
 
+## Desktop workspace
+
+Use the theme selector to switch between Dark and Light. Alignment settings are collapsed by default; Manual and Free takes automatically reveal them. The toolbar provides direct access to production, speech verification and audio quality tools. Use the review filter, Flagged only and Ctrl+F search to locate dialogue, filenames or characters. Clear resets the review filters. Play onward and Approve & next respect visible rows, but export always follows the approved-only setting, not the table filter. The footer tracks approved script lines and missing or unresolved dialogue.
+
 ## Projects and recovery
 Existing .s2a projects and the original settings location remain compatible with the earlier speech2audacity versions.
 The project references the original HTML and WAV, and stores timing, assignments, states, and recognized text when available. It does not copy audio. Explicit saves keep the previous version as .s2a.bak. Every 30 seconds the app attempts an automatic recovery save if the active review has unsaved changes. File > Open last recovery opens the most recent recovery as an unsaved project; it can be older than the last manual save. Only one recovery file per local user is retained. Recovery is not a substitute for saving. File > Open project can open a backup; saving will prompt for a new filename.

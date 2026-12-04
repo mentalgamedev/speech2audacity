@@ -17,6 +17,7 @@ from audio_export import edit_region, export_wavs, preview_wav
 from timeline import View, drag_bounds, load_settings, save_settings, settings_path
 from project import Snapshot, History, fingerprint, save_project, load_project, STATES, valid_evidence, project_inputs, UNASSIGNED, free_takes
 from audio_tools import cached_pcm, snap_time, ExportOptions, export_processed
+from ui_theme import apply_theme, configure_tags, review_matches, FILTERS, time_label
 
 try:
     import winsound
@@ -24,11 +25,12 @@ except ImportError:
     winsound = None
 
 
-def gui():
+def gui(smoke_test=False):
     root = tk.Tk()
-    root.title("Speech4Games 1.3 — Alignment & review")
+    root.title("Speech4Games 1.4 — Alignment & review")
     root.geometry("1240x850")
-    root.minsize(900,600)
+    root.minsize(900,650)
+    if smoke_test: root.withdraw()
     root.columnconfigure(0, weight=1)
     root.rowconfigure(3, weight=1)
     form = ttk.Frame(root,padding=10)
@@ -38,7 +40,16 @@ def gui():
         ("script",""),("audio",""),("character",""),("mode","Automatic"),
         ("threshold","-40"),("gap","0.18"),("leading","0.10"),("trailing","0.15"),
         ("interval","3"))}
-    saved=load_settings()
+    saved={} if smoke_test else load_settings()
+    theme_name=tk.StringVar(value=saved.get("theme","Dark") if saved.get("theme","Dark") in ("Dark","Light") else "Dark")
+    apply_theme(root,theme_name.get())
+    header=ttk.Frame(form)
+    header.grid(row=0,column=0,columnspan=3,sticky="ew",pady=(0,8))
+    ttk.Label(header,text="Speech4Games",style="Title.TLabel").pack(side="left")
+    ttk.Label(header,text="  ALIGN  /  VERIFY  /  EDIT  /  EXPORT",style="Muted.TLabel").pack(side="left",padx=8)
+    theme_picker=ttk.Combobox(header,textvariable=theme_name,values=("Dark","Light"),state="readonly",width=7)
+    theme_picker.pack(side="right")
+    ttk.Label(header,text="Theme",style="Muted.TLabel").pack(side="right",padx=6)
     for key,var in values.items():
         if key in saved:
             var.set(saved[key])
@@ -47,7 +58,7 @@ def gui():
     for row,(key,label,types) in enumerate((
         ("script","AC script HTML",[("HTML","*.html *.htm")]),
         ("audio","Recording WAV (optional)",[("WAV","*.wav")]),
-        ("character","Character filter (optional)",None))):
+        ("character","Character filter (optional)",None)),1):
         ttk.Label(form,text=label).grid(row=row,column=0,sticky="w",pady=3)
         ttk.Entry(form,textvariable=values[key]).grid(row=row,column=1,sticky="ew",padx=8)
         if types:
@@ -55,15 +66,34 @@ def gui():
                 p=filedialog.askopenfilename(filetypes=t)
                 if p: values[k].set(p)
             ttk.Button(form,text="Browse…",command=browse).grid(row=row,column=2)
+    mode_bar=ttk.Frame(form)
+    mode_bar.grid(row=4,column=0,columnspan=3,sticky="ew",pady=(6,0))
+    ttk.Label(mode_bar,text="Alignment mode",style="Section.TLabel").pack(side="left")
+    ttk.Combobox(mode_bar,textvariable=values["mode"],values=("Automatic","Manual","Estimate only","Free takes"),
+                 state="readonly",width=14).pack(side="left",padx=8)
+    advanced_open=tk.BooleanVar(value=saved.get("advanced","0")=="1")
     settings=ttk.Frame(form)
-    settings.grid(row=3,column=0,columnspan=3,sticky="ew",pady=(8,0))
-    ttk.Label(settings,text="Mode").pack(side="left")
-    ttk.Combobox(settings,textvariable=values["mode"],values=("Automatic","Manual","Estimate only","Free takes"),
-                 state="readonly",width=14).pack(side="left",padx=6)
+    settings.grid(row=5,column=0,columnspan=3,sticky="ew",pady=(4,0))
     for key,label in (("threshold","dBFS"),("gap","Gap s"),("leading","Lead s"),
                       ("trailing","Tail s"),("interval","Estimate s")):
         ttk.Label(settings,text=label).pack(side="left",padx=(8,2))
         ttk.Entry(settings,textvariable=values[key],width=6).pack(side="left")
+    def show_advanced():
+        if advanced_open.get():settings.grid()
+        else:settings.grid_remove()
+        advanced_button.configure(text="Hide settings" if advanced_open.get() else "Alignment settings…")
+    def toggle_advanced():
+        advanced_open.set(not advanced_open.get())
+        show_advanced()
+    advanced_button=ttk.Button(mode_bar,command=toggle_advanced)
+    advanced_button.pack(side="left",padx=4)
+    def mode_changed(*_):
+        if values["mode"].get() in ("Manual","Free takes"):
+            advanced_open.set(True)
+            show_advanced()
+    values["mode"].trace_add("write",mode_changed)
+    if values["mode"].get() in ("Manual","Free takes"):advanced_open.set(True)
+    show_advanced()
     controls=ttk.Frame(root,padding=(10,0,10,5))
     controls.grid(row=1,column=0,sticky="ew")
     status=tk.StringVar(value="Select a script and recording, then Analyze.")
@@ -79,10 +109,12 @@ def gui():
     temp=tempfile.TemporaryDirectory(prefix="Speech4Games-")
     preview_path=Path(temp.name)/"preview.wav"
     flagged_only=tk.BooleanVar(value=False)
+    review_filter=tk.StringVar(value="All regions")
+    review_search=tk.StringVar()
     approved_only=tk.BooleanVar(value=True)
     syncing=False
     project_bar=ttk.Frame(form)
-    project_bar.grid(row=4,column=0,columnspan=3,sticky="ew",pady=(6,0))
+    project_bar.grid(row=6,column=0,columnspan=3,sticky="ew",pady=(8,0))
 
     timeline_frame=ttk.Frame(root,padding=(10,0))
     timeline_frame.grid(row=2,column=0,sticky="ew")
@@ -91,30 +123,39 @@ def gui():
     navigation.grid(row=0,column=0,sticky="ew")
     time_range=tk.StringVar(value="Recording overview")
     ttk.Label(navigation,textvariable=time_range).pack(side="right")
-    canvas=tk.Canvas(timeline_frame,height=145,background="#20252b",highlightthickness=0)
+    canvas=tk.Canvas(timeline_frame,height=155,background="#141b25",highlightthickness=0)
     canvas.grid(row=1,column=0,sticky="ew",pady=4)
     horizontal=ttk.Scrollbar(timeline_frame,orient="horizontal")
     horizontal.grid(row=2,column=0,sticky="ew")
     tableframe=ttk.Frame(root,padding=(10,0))
     tableframe.grid(row=3,column=0,sticky="nsew")
-    tableframe.rowconfigure(0,weight=1)
+    tableframe.rowconfigure(1,weight=1)
     tableframe.columnconfigure(0,weight=1)
+    review_bar=ttk.Frame(tableframe,padding=(0,6))
+    review_bar.grid(row=0,column=0,columnspan=2,sticky="ew")
+    review_actions=ttk.Frame(tableframe,padding=(0,5))
+    review_actions.grid(row=2,column=0,columnspan=2,sticky="ew")
     columns=("name","text","start","end","duration","state","review")
     table=ttk.Treeview(tableframe,columns=columns,show="headings",selectmode="browse")
     for key,label,width in zip(columns,("Filename","Dialogue","Start","End","Length","State","Review"),
                               (155,320,65,65,60,90,200)):
         table.heading(key,text=label)
         table.column(key,width=width,stretch=key in ("text","review"))
-    table.grid(row=0,column=0,sticky="nsew")
+    table.grid(row=1,column=0,sticky="nsew")
     scroll=ttk.Scrollbar(tableframe,orient="vertical",command=table.yview)
-    scroll.grid(row=0,column=1,sticky="ns")
+    scroll.grid(row=1,column=1,sticky="ns")
     table.configure(yscrollcommand=scroll.set)
-    table.tag_configure("flag",foreground="#b45309")
-    table.tag_configure("approved",foreground="#16714a")
-    table.tag_configure("missing",foreground="#a12c2c")
+    configure_tags(table)
     detail=tk.StringVar(value="Select a line to inspect its dialogue.")
-    ttk.Label(root,textvariable=detail,wraplength=900,padding=10).grid(row=4,column=0,sticky="ew")
-    ttk.Label(root,textvariable=status,wraplength=920,padding=10).grid(row=5,column=0,sticky="ew")
+    ttk.Label(root,textvariable=detail,wraplength=900,padding=(10,6)).grid(row=4,column=0,sticky="ew")
+    footer=ttk.Frame(root,style="Panel.TFrame")
+    footer.grid(row=5,column=0,sticky="ew")
+    footer.columnconfigure(0,weight=1)
+    progress_text=tk.StringVar(value="No session")
+    ttk.Label(footer,textvariable=progress_text,style="Panel.TLabel",padding=(10,5)).grid(row=0,column=0,sticky="w")
+    approval_progress=ttk.Progressbar(footer,maximum=100,length=180)
+    approval_progress.grid(row=0,column=1,sticky="e",padx=10,pady=5)
+    ttk.Label(footer,textvariable=status,wraplength=920,style="Status.TLabel").grid(row=1,column=0,columnspan=2,sticky="ew")
 
     def stop():
         if playback["timer"] is not None:
@@ -144,7 +185,7 @@ def gui():
     def update_buttons():
         data=state["data"]
         selected = bool(data and table.selection() and not state['busy'])
-        for button in (swap_button,suggest_button,approve_button,mark_button):
+        for button in (swap_button,suggest_button,approve_button,mark_button,assign_button,split_button):
             button.configure(state="normal" if selected else "disabled")
         save_button.configure(state="normal" if data and not state["busy"] else "disabled")
         open_button.configure(state="disabled" if state["busy"] else "normal")
@@ -155,7 +196,7 @@ def gui():
         edit_button.configure(state='normal' if selected else 'disabled')
         reset_button.configure(state='normal' if data and not state['busy'] else 'disabled')
         wav_button.configure(state='normal' if data and data['audio'] and not state['busy'] else 'disabled')
-        analyze_button.configure(state="disabled" if state["busy"] else "normal")
+        analyze_button.configure(state="disabled" if state["busy"] else "normal",text="Analyzing…" if state["busy"] else "Analyze")
         export_button.configure(state="normal" if data and not state["busy"] else "disabled")
         preview_button.configure(state="normal" if winsound and selected and data["audio"] else "disabled")
 
@@ -186,7 +227,9 @@ def gui():
     def draw(_event=None):
         canvas.delete("all")
         data=state["data"]
-        if not data: return
+        if not data:
+            canvas.create_text(max(1,canvas.winfo_width())/2,max(1,canvas.winfo_height())/2,text="Load a script and recording to begin",fill="#9eafc3")
+            return
         width=max(1,canvas.winfo_width())
         height=max(1,canvas.winfo_height())
         selected=table.selection()
@@ -194,17 +237,19 @@ def gui():
             r=review.region
             if r.end<view.start or r.start>view.start+view.span: continue
             x1,x2=view.position(r.start)*width,view.position(r.end)*width
-            color="#916020" if row_flags(i) else "#275e53"
-            if current().states[i]=="Approved": color="#276b47"
-            if current().states[i]=="Missing": color="#79393a"
-            if selected and selected[0]==str(i): color="#355fa3"
-            canvas.create_rectangle(max(0,x1),4,min(width,x2),height-24,fill=color,outline="")
-        middle=(height-20)/2
+            color="#674a29" if row_flags(i) else "#254841"
+            if current().states[i]=="Approved": color="#24583f"
+            if current().states[i]=="Missing": color="#67383e"
+            if selected and selected[0]==str(i): color="#375b89"
+            canvas.create_rectangle(max(0,x1),4,min(width,x2),height-26,fill=color,outline="")
+            if min(width,x2)-max(0,x1)>80:
+                canvas.create_text(max(0,x1)+5,12,text=line_for(i).name[:23],fill="#d1deef",anchor="w",font=("TkDefaultFont",8))
+        middle=(height-20)/2+7
         peaks=data.get("peaks")
         canvas.create_line(0,middle,width,middle,fill="#526471")
         if peaks:
             for x,(lo,hi) in enumerate(peaks.columns(view.start,view.span,width)):
-                canvas.create_line(x,middle-hi*(middle-5),x,middle-lo*(middle-5),fill="#a9c5e0")
+                canvas.create_line(x,middle-hi*(middle-22),x,middle-lo*(middle-22),fill="#bdd4ea")
         # Selected region has visible, draggable boundary handles.
         if selected:
             r=data["reviews"][int(selected[0])].region
@@ -219,7 +264,7 @@ def gui():
         while t<=view.start+view.span+1e-8:
             x=view.position(t)*width
             canvas.create_line(x,height-22,x,height-17,fill="#b8c5d3")
-            canvas.create_text(x,height-9,text=f"{t:.2f}",fill="#dce4ec",anchor="center")
+            canvas.create_text(x,height-9,text=time_label(t),fill="#dce4ec",anchor="center")
             t+=tick
         horizontal.set(view.start/view.duration,(view.start+view.span)/view.duration)
         time_range.set(f"{view.start:.2f}–{view.start+view.span:.2f} s / {view.duration:.2f} s")
@@ -315,6 +360,9 @@ def gui():
         snap=current()
         plan=snap.plan_export(data["lines"])
         approved,missing=plan.approved,plan.missing
+        total=len(data["lines"])
+        approval_progress["value"]=100*approved/max(1,total)
+        progress_text.set(f"{approved:,} of {total:,} lines approved  ·  {missing:,} missing  ·  {plan.ambiguous:,} unresolved takes")
         unsaved=" *unsaved*" if dirty(data) else ""
         name=data["project_path"].name if data["project_path"] else data["script"].name
         status.set(f"{name}{unsaved} · {approved}/{len(data['lines'])} lines approved · {missing} missing · "
@@ -327,16 +375,25 @@ def gui():
         if keep is None and table.selection(): keep=table.selection()[0]
         table.delete(*table.get_children())
         if data:
-            data["suggestions"]=current().suggestions(data["lines"])
-            for i,review in enumerate(current().slots):
-                if flagged_only.get() and (current().states[i]=="Approved" or
-                    not (row_flags(i) or current().states[i] in ("Needs review","Missing"))):
+            snap=current()
+            data["suggestions"]=snap.suggestions(data["lines"])
+            count=0
+            for i,review in enumerate(snap.slots):
+                line=line_for(i)
+                if not review_matches(snap.states[i],snap.assignments.count(snap.assignments[i]),snap.assignments[i]==UNASSIGNED,row_flags(i),review_search.get(),line.name,line.text,line.character,review_filter.get(),flagged_only.get()):
                     continue
-                table.insert("","end",iid=str(i),values=row_values(i),tags=row_tag(i))
+                tags=row_tag(i)+(("stripe",) if count%2 else ())
+                table.insert("","end",iid=str(i),values=row_values(i),tags=tags)
+                count+=1
+            visible_count.set(f"{count:,} / {len(snap.slots):,} regions")
             if keep is not None and table.exists(str(keep)):
                 table.selection_set(str(keep))
                 table.see(str(keep))
             update_summary()
+        else:
+            visible_count.set("0 regions")
+            progress_text.set("No session")
+            approval_progress["value"]=0
         detail.set("Select a line to inspect its dialogue.")
         selection()
 
@@ -536,7 +593,7 @@ def gui():
             if not indices:return
             i=next((i for i in indices if snap.states[i]=="Approved"),indices[0])
             dialog.destroy()
-            flagged_only.set(False)
+            clear_filters()
             refresh(i)
         tree.bind("<Double-1>",lambda e:go())
         ttk.Button(dialog,text="Go to first/preferred take",command=go).pack(pady=5)
@@ -665,7 +722,7 @@ def gui():
         if data and chosen:
             i=int(chosen[0])
             line=line_for(i)
-            detail.set(f"{line.character} — {line.text}")
+            detail.set(f"{line.name}  ·  {line.character} — {line.text}")
             r=data["reviews"][i].region
             if drag["index"] is None:
                 view=view.reveal(r.start,r.end)
@@ -793,6 +850,7 @@ def gui():
                             syncing=False
                         if "output" in data: locations["output"]=data["output"]
                         view=View.full(data["duration"])
+                        clear_filters()
                         table.delete(*table.get_children())
                         refresh()
                 update_buttons()
@@ -984,46 +1042,75 @@ def gui():
         except (OSError,ValueError) as exc:
             messagebox.showerror("Export failed",str(exc))
 
-    analyze_button=ttk.Button(controls,text="Analyze",command=analyze)
-    analyze_button.pack(side="left")
-    preview_button=ttk.Button(controls,text="Play selected",command=preview)
-    preview_button.pack(side="left",padx=6)
+    analyze_button=ttk.Button(mode_bar,text="Analyze",command=analyze,style="Accent.TButton")
+    analyze_button.pack(side="right")
+    preview_button=ttk.Button(controls,text="Play selected",command=preview,style="Accent.TButton")
+    preview_button.pack(side="left")
+    ttk.Button(controls,text="Stop",command=stop).pack(side="left",padx=4)
     sequence_button=ttk.Button(controls,text="Play onward",command=play_sequence)
-    sequence_button.pack(side="left")
+    sequence_button.pack(side="left",padx=4)
     loop_button=ttk.Button(controls,text="Loop selected",command=loop_selected)
-    loop_button.pack(side="left",padx=3)
-    ttk.Button(controls,text="Stop",command=stop).pack(side="left",padx=3)
-    ttk.Checkbutton(controls,text="Flagged only",variable=flagged_only,command=lambda:(stop(),refresh())).pack(side="left",padx=8)
+    loop_button.pack(side="left",padx=4)
+    ttk.Separator(controls,orient="vertical").pack(side="left",fill="y",padx=8)
+    wav_button=ttk.Button(controls,text="Export WAVs…",command=export_audio,style="Accent.TButton")
+    wav_button.pack(side="right")
     export_button=ttk.Button(controls,text="Export labels…",command=export)
-    export_button.pack(side="right")
-    wav_button=ttk.Button(controls,text="Export WAVs…",command=export_audio)
-    wav_button.pack(side="right",padx=6)
-    edit_button=ttk.Button(navigation,text="Edit region…",command=edit_selected)
-    edit_button.pack(side="left",padx=3)
+    export_button.pack(side="right",padx=5)
+    ttk.Checkbutton(controls,text="Approved only",variable=approved_only).pack(side="right",padx=6)
+
+    edit_button=ttk.Button(navigation,text="Edit boundaries…",command=edit_selected)
+    edit_button.pack(side="left",padx=(0,3))
     reset_button=ttk.Button(navigation,text="Reset edits",command=reset_regions)
     reset_button.pack(side="left",padx=3)
     ttk.Button(navigation,text="Zoom +",command=lambda:zoom(2)).pack(side="left",padx=3)
     ttk.Button(navigation,text="Zoom −",command=lambda:zoom(.5)).pack(side="left",padx=3)
-    ttk.Button(navigation,text="Fit all",command=full_view).pack(side="left",padx=3)
+    ttk.Button(navigation,text="Fit",command=full_view).pack(side="left",padx=3)
     ttk.Button(navigation,text="Focus selected",command=focus_region).pack(side="left",padx=3)
-    ttk.Checkbutton(navigation,text="Snap to silence",variable=snap_enabled).pack(side="left",padx=3)
+    ttk.Checkbutton(navigation,text="Snap",variable=snap_enabled).pack(side="left",padx=3)
     horizontal.configure(command=scroll_view)
+
     open_button=ttk.Button(project_bar,text="Open project…",command=open_project)
     open_button.pack(side="left")
-    save_button=ttk.Button(project_bar,text="Save project",command=save_current)
-    save_button.pack(side="left",padx=3)
+    save_button=ttk.Button(project_bar,text="Save",command=save_current)
+    save_button.pack(side="left",padx=4)
     undo_button=ttk.Button(project_bar,text="Undo",command=undo)
-    undo_button.pack(side="left",padx=3)
+    undo_button.pack(side="left",padx=4)
     redo_button=ttk.Button(project_bar,text="Redo",command=redo)
-    redo_button.pack(side="left",padx=3)
-    swap_button=ttk.Button(project_bar,text="Swap assignment…",command=swap_selected)
-    swap_button.pack(side="left",padx=3)
-    suggest_button=ttk.Button(project_bar,text="Suggested swap",command=lambda:swap_selected(True))
-    suggest_button.pack(side="left",padx=3)
-    approve_button=ttk.Button(project_bar,text="Approve & next",command=lambda:mark_selected("Approved",True))
-    approve_button.pack(side="left",padx=3)
-    mark_button=ttk.Button(project_bar,text="Review status…",command=mark_selected)
-    mark_button.pack(side="left",padx=3)
+    redo_button.pack(side="left",padx=4)
+
+    visible_count=tk.StringVar(value="0 regions")
+    ttk.Label(review_bar,text="Dialogue review",style="Section.TLabel").pack(side="left")
+    ttk.Combobox(review_bar,textvariable=review_filter,values=FILTERS,state="readonly",width=19).pack(side="left",padx=8)
+    ttk.Label(review_bar,text="Search").pack(side="left",padx=(6,3))
+    search_entry=ttk.Entry(review_bar,textvariable=review_search,width=24)
+    search_entry.pack(side="left",fill="x",expand=True)
+    ttk.Checkbutton(review_bar,text="Flagged only",variable=flagged_only,command=lambda:(stop(),refresh())).pack(side="left",padx=8)
+    ttk.Label(review_bar,textvariable=visible_count,style="Muted.TLabel").pack(side="right")
+    def clear_filters():
+        flagged_only.set(False)
+        if review_search.get():review_search.set("")
+        if review_filter.get()!="All regions":review_filter.set("All regions")
+
+    ttk.Button(review_bar,text="Clear",command=lambda:(clear_filters(),refresh())).pack(side="right",padx=5)
+    def filters_changed(*_):
+        stop()
+        refresh()
+    review_filter.trace_add("write",filters_changed)
+    review_search.trace_add("write",filters_changed)
+
+    approve_button=ttk.Button(review_actions,text="Approve & next",command=lambda:mark_selected("Approved",True),style="Accent.TButton")
+    approve_button.pack(side="left")
+    mark_button=ttk.Button(review_actions,text="Review status…",command=mark_selected)
+    mark_button.pack(side="left",padx=4)
+    assign_button=ttk.Button(review_actions,text="Assign…",command=assign_selected)
+    assign_button.pack(side="left",padx=4)
+    split_button=ttk.Button(review_actions,text="Split…",command=split_selected)
+    split_button.pack(side="left",padx=4)
+    swap_button=ttk.Button(review_actions,text="Swap…",command=swap_selected)
+    swap_button.pack(side="left",padx=4)
+    suggest_button=ttk.Button(review_actions,text="Suggested swap",command=lambda:swap_selected(True))
+    suggest_button.pack(side="left",padx=4)
+    ttk.Button(review_actions,text="Script coverage…",command=script_coverage).pack(side="right")
     def quality_manager():
         data=state["data"]
         if state["busy"] or not data or not data["audio"]:
@@ -1032,7 +1119,7 @@ def gui():
         from quality_gui import show_quality
         stop()
         def go(i):
-            flagged_only.set(False)
+            clear_filters()
             refresh(i)
         show_quality(root,data,current,go,lambda i:commit(current().mark(i,"Needs review"),i))
 
@@ -1051,6 +1138,9 @@ def gui():
                          lambda a,b:commit(current().swap(a,b),a),
                          lambda i:commit(current().mark(i,"Needs review"),i),
                          selected_index(),on_change=update_summary)
+    ttk.Button(project_bar,text="Production…",command=production_manager).pack(side="right")
+    ttk.Button(project_bar,text="Audio quality…",command=quality_manager).pack(side="right",padx=4)
+    ttk.Button(project_bar,text="Verify speech…",command=recognition_manager).pack(side="right",padx=4)
     menu=tk.Menu(root)
     file_menu=tk.Menu(menu,tearoff=False)
     file_menu.add_command(label="Open project…",command=open_project)
@@ -1080,10 +1170,14 @@ def gui():
     menu.add_cascade(label="Tools",menu=tools_menu)
     help_menu=tk.Menu(menu,tearoff=False)
     help_menu.add_command(label="Quick guide",command=lambda:messagebox.showinfo("Quick guide","Analyze an HTML + WAV pair. Space previews; Enter approves and advances. Drag yellow handles or F2 to edit. Save projects with Ctrl+S. Export approved WAVs. Tools contains production and speech verification.",parent=root))
-    help_menu.add_command(label="About",command=lambda:messagebox.showinfo("About","Speech4Games 1.3\nFrom recorded dialogue to game-ready audio.\n\nAlign · Verify · Edit · Export\n\nLocal voice-over production for game developers.\nAutomatic alignment, non-destructive editing, review,\noptional offline speech recognition, quality control and production tracking.\n\nAdventure Creator script support · MIT license",parent=root))
+    help_menu.add_command(label="About",command=lambda:messagebox.showinfo("About","Speech4Games 1.4\nFrom recorded dialogue to game-ready audio.\n\nAlign · Verify · Edit · Export\n\nLocal voice-over production for game developers.\nAutomatic alignment, non-destructive editing, review,\noptional offline speech recognition, quality control and production tracking.\n\nAdventure Creator script support · MIT license",parent=root))
     menu.add_cascade(label="Help",menu=help_menu)
     root.configure(menu=menu)
-    ttk.Checkbutton(project_bar,text="Export approved only",variable=approved_only).pack(side="right")
+    def change_theme(*_):
+        apply_theme(root,theme_name.get())
+        draw()
+    theme_picker.bind("<<ComboboxSelected>>",change_theme)
+    apply_theme(root,theme_name.get())
     for variable in values.values(): variable.trace_add("write",inputs_changed)
     table.bind("<<TreeviewSelect>>",selection)
     table.bind("<Double-1>",lambda e:preview())
@@ -1096,6 +1190,7 @@ def gui():
     table.bind("<Control-z>",lambda e:(undo(),"break")[1])
     table.bind("<Control-Shift-Z>",lambda e:(redo(),"break")[1])
     root.bind("<Control-s>",lambda e:save_current())
+    root.bind("<Control-f>",lambda e:(search_entry.focus_set(),search_entry.selection_range(0,"end"),"break")[2])
     table.bind("<F2>",lambda e:edit_selected())
     table.bind("<F3>",lambda e:(assign_selected(),"break")[1])
     table.bind("<F4>",lambda e:(split_selected(),"break")[1])
@@ -1111,13 +1206,30 @@ def gui():
         stop()
         try:
             save_settings({**{k:v.get() for k,v in values.items()},**locations,**export_preferences,
-                           "snap":"1" if snap_enabled.get() else "0"})
+                           "snap":"1" if snap_enabled.get() else "0","theme":theme_name.get(),
+                           "advanced":"1" if advanced_open.get() else "0"})
         except OSError as exc:
             messagebox.showwarning("Settings not saved",str(exc),parent=root)
         temp.cleanup()
         root.destroy()
     root.protocol("WM_DELETE_WINDOW",close)
     update_buttons()
+    if smoke_test:
+        try:
+            root.update_idletasks()
+            draw()
+            theme_name.set("Light")
+            change_theme()
+            advanced_open.set(True)
+            show_advanced()
+            root.update_idletasks()
+            theme_name.set("Dark")
+            change_theme()
+            root.update_idletasks()
+        finally:
+            temp.cleanup()
+            root.destroy()
+        return
     root.after(100,poll)
     root.after(30000,autosave)
     root.mainloop()

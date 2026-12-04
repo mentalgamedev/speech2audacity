@@ -6,6 +6,7 @@ from pathlib import Path
 import queue
 import threading
 import tkinter as tk
+from ui_theme import configure_tags, active_palette
 from tkinter import ttk,filedialog,messagebox
 
 from project import fingerprint
@@ -15,6 +16,7 @@ from timeline import load_settings,save_settings,settings_path
 
 def show_quality(parent,data,get_snapshot,go_to,mark_review):
     window=tk.Toplevel(parent)
+    window.configure(background=active_palette(parent).background)
     window.title("Speech4Games — Audio quality control")
     window.geometry("1160x740")
     window.minsize(850,550)
@@ -59,7 +61,7 @@ def show_quality(parent,data,get_snapshot,go_to,mark_review):
     scroll=ttk.Scrollbar(frame,orient="vertical",command=table.yview)
     scroll.grid(row=0,column=1,sticky="ns")
     table.configure(yscrollcommand=scroll.set)
-    table.tag_configure("warn",foreground="#a76010")
+    configure_tags(table)
     ttk.Label(window,textvariable=detail,wraplength=1080,padding=10).grid(row=5,column=0,sticky="ew")
     actions=ttk.Frame(window,padding=10)
     actions.grid(row=6,column=0,sticky="ew")
