@@ -22,6 +22,10 @@ Set the original master sheet and Speech folder in your game project. Verify ent
 
 Use Game project > Script revisions, select the complete master HTML and Compare / preview. Capture the initial baseline before editing the game. Later compare and import a newly exported full sheet; inspect added, removed, changed and relocated lines. Changes are keyed by unique speech ID, not order. Refresh pending work to combine unresolved script changes with current file coverage and saved approvals. Generate recording sheets for recording candidates, or explicitly include asset checks. Keep unresolved changes until you have listened to the updated audio or confirmed the required relocation. Resolving a change does not suppress missing-file checks. No existing recordings are deleted. The editor refuses export of session lines that conflict with the current original master sheet.
 
+## Assign recordings out of order
+
+For repeated or skipped dialogue, analyze the recording in Free takes mode. Open Tools > Local speech verification and choose Find script assignments. Run the local Whisper model, or reuse saved transcripts after verifying the original sources. Compare the suggested line and other candidates. Apply selected or all clear matches only after reviewing them; batch assignment is undoable and never approves audio. Repeated phrases may be ambiguous and require manual assignment. Listen, choose the preferred take and approve normally before export. The search covers the current session sheet, not the whole game library.
+
 ## First session
 1. Export an Adventure Creator HTML script sheet. Record exactly one take per line in sheet order, with clear pauses. A session can contain several characters. Bounce a single integer PCM WAV (16 or 24 bit; 48 kHz mono is a practical starting point).
 2. Open the source application with run_windows.bat (Python 3.12+), or extract the Speech4Games-windows build artifact and launch Speech4Games.exe. Select the HTML and WAV; leave Automatic mode selected and click Analyze.

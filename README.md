@@ -183,6 +183,12 @@ Dialogue, speaker, filename and resource-path changes are distinguished from add
 
 The game editor blocks WAV and label export if the selected session lines no longer match the configured original master sheet by ID, dialogue, speaker or filename (and resource path when both sheets specify it). This prevents accidental replacement with obsolete takes. This check is scoped to the game project's original-language sessions; standalone sessions are unchanged. Language targets currently track script revisions and file coverage, not translated session approvals.
 
+## Intelligent speech assignment (v1.8)
+
+Open **Tools > Local speech verification** and choose **Find script assignments** (default for unassigned regions). For recordings that include extra takes, skipped dialogue or out-of-order lines, first use Free takes alignment. Recognize locally with your existing faster-whisper model, or use previously saved transcripts after rechecking the source fingerprints. The matcher searches the entire current session sheet regardless of region order; it does not search unrelated game sessions. Identical and close competing dialogue is treated conservatively. Short utterances need exact text matches for a clear proposal. Top candidate similarity scores are text comparisons, not probabilities or speech recognition confidence.
+
+Review the suggested filename, dialogue and competing candidates. Apply one clear suggestion or explicitly confirm all clear suggestions together. This creates one undoable edit, does not move boundaries, permits alternative takes, never approves a take, and never modifies approved or rejected regions. Missing and alternative-take counts are projected for the proposed assignments, not automatically classified as missing recordings. Unclear matches remain available for manual assignment. Saved transcripts remain tied to exact audio boundaries. No new dependencies are required beyond the existing optional source-install recognition extension; the standalone executable still does not bundle faster-whisper.
+
 ## Development
 
     py -m unittest -v

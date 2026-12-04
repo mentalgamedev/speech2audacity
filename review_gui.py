@@ -28,7 +28,7 @@ except ImportError:
 
 def gui(smoke_test=False):
     root = tk.Tk()
-    root.title("Speech4Games 1.7 — Alignment & review")
+    root.title("Speech4Games 1.8 — Alignment & review")
     root.geometry("1240x850")
     root.minsize(900,650)
     if smoke_test: root.withdraw()
@@ -743,7 +743,7 @@ def gui(smoke_test=False):
             values["character"].set("")
         finally:syncing=False
         locations["output"]=settings["output"]
-        root.title(f"Speech4Games 1.7 — {document['name']}")
+        root.title(f"Speech4Games 1.8 — {document['name']}")
 
     def create_game(path,document):
         if state["busy"] or not allow_replace():return
@@ -769,7 +769,7 @@ def gui(smoke_test=False):
         save_game(game["path"],document)
         game["doc"]=document
         game_label.set(document["name"])
-        root.title(f"Speech4Games 1.7 — {document['name']}")
+        root.title(f"Speech4Games 1.8 — {document['name']}")
         data=state["data"]
         if data and data.get("game_session_id"):
             data["game_session_name"]=get_session(document,data["game_session_id"])["name"]
@@ -1277,7 +1277,8 @@ def gui(smoke_test=False):
         show_recognition(root,data,current,
                          lambda a,b:commit(current().swap(a,b),a),
                          lambda i:commit(current().mark(i,"Needs review"),i),
-                         selected_index(),on_change=update_summary)
+                         selected_index(),on_change=update_summary,
+                         apply_assignments=lambda snapshot,i:commit(snapshot,i))
     ttk.Button(project_bar,text="Game project…",command=game_manager).pack(side="right")
     ttk.Button(project_bar,text="Audio quality…",command=quality_manager).pack(side="right",padx=4)
     ttk.Button(project_bar,text="Verify speech…",command=recognition_manager).pack(side="right",padx=4)
@@ -1314,7 +1315,7 @@ def gui(smoke_test=False):
     menu.add_cascade(label="Tools",menu=tools_menu)
     help_menu=tk.Menu(menu,tearoff=False)
     help_menu.add_command(label="Quick guide",command=lambda:messagebox.showinfo("Quick guide","Analyze an HTML + WAV pair. Space previews; Enter approves and advances. Drag yellow handles or F2 to edit. Save projects with Ctrl+S. Export approved WAVs. Tools contains production and speech verification.",parent=root))
-    help_menu.add_command(label="About",command=lambda:messagebox.showinfo("About","Speech4Games 1.7\nFrom recorded dialogue to game-ready audio.\n\nAlign · Verify · Edit · Export\n\nLocal voice-over production for game developers.\nAutomatic alignment, non-destructive editing, review,\noptional offline speech recognition, quality control and production tracking.\n\nAdventure Creator script support · MIT license",parent=root))
+    help_menu.add_command(label="About",command=lambda:messagebox.showinfo("About","Speech4Games 1.8\nFrom recorded dialogue to game-ready audio.\n\nAlign · Verify · Edit · Export\n\nLocal voice-over production for game developers.\nAutomatic alignment, non-destructive editing, review,\noptional offline speech recognition, quality control and production tracking.\n\nAdventure Creator script support · MIT license",parent=root))
     menu.add_cascade(label="Help",menu=help_menu)
     root.configure(menu=menu)
     def change_theme(*_):
