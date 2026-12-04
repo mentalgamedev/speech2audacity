@@ -6,6 +6,14 @@ From recorded dialogue to game-ready audio.
 
 Speech4Games combines automated alignment, manual review, non-destructive audio editing, optional offline speech recognition, safe WAV export and production tracking in a single local application.
 
+## Work on a whole game
+
+1. Open Game project… and create a .s4g file in a private project folder. Set the master script, recordings and optional Unity Speech directory.
+2. In the manager, choose New session, select a session HTML and WAV, then Analyze. Review and Save to embed the session in the game project. Repeat for further dialogue batches.
+3. Open an existing session from the manager to continue editing. Save updates that session within the same .s4g file, rather than asking for a separate session project.
+4. Save the game settings and use Verify entire Unity project to recursively compare expected filenames to existing audio. Nested or duplicate matches require attention; presence alone does not confirm the dialogue or runtime resource path.
+5. The master script establishes the full expected coverage. Without one, coverage is limited to the saved session sheets. Source recordings remain external and must be preserved.
+
 ## First session
 1. Export an Adventure Creator HTML script sheet. Record exactly one take per line in sheet order, with clear pauses. A session can contain several characters. Bounce a single integer PCM WAV (16 or 24 bit; 48 kHz mono is a practical starting point).
 2. Open the source application with run_windows.bat (Python 3.12+), or extract the Speech4Games-windows build artifact and launch Speech4Games.exe. Select the HTML and WAV; leave Automatic mode selected and click Analyze.

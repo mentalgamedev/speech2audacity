@@ -17,6 +17,7 @@ from audio_export import edit_region, export_wavs, preview_wav
 from timeline import View, drag_bounds, load_settings, save_settings, settings_path
 from project import Snapshot, History, fingerprint, save_project, load_project, STATES, valid_evidence, project_inputs, UNASSIGNED, free_takes
 from audio_tools import cached_pcm, snap_time, ExportOptions, export_processed
+from game_project import load_game,save_game,put_session,open_session,settings_values,get_session
 from ui_theme import apply_theme, configure_tags, review_matches, FILTERS, time_label
 
 try:
@@ -27,7 +28,7 @@ except ImportError:
 
 def gui(smoke_test=False):
     root = tk.Tk()
-    root.title("Speech4Games 1.4 — Alignment & review")
+    root.title("Speech4Games 1.5 — Alignment & review")
     root.geometry("1240x850")
     root.minsize(900,650)
     if smoke_test: root.withdraw()
@@ -106,6 +107,9 @@ def gui(smoke_test=False):
     export_preferences={k:saved.get(k,v) for k,v in (("mono","0"),("bits","0"),("fade","0"),("existing","fail"))}
 
     state={"generation":0,"busy":False,"data":None,"visible":[]}
+    game={"path":None,"doc":None}
+    game_label=tk.StringVar(value="No game project")
+    ttk.Label(header,textvariable=game_label,style="Muted.TLabel").pack(side="left",padx=8)
     temp=tempfile.TemporaryDirectory(prefix="Speech4Games-")
     preview_path=Path(temp.name)/"preview.wav"
     flagged_only=tk.BooleanVar(value=False)
@@ -351,7 +355,7 @@ def gui(smoke_test=False):
             table.item(str(i),values=row_values(i),tags=row_tag(i))
 
     def dirty(data):
-        return (data.get("recovered",False) or current()!=data["saved_snapshot"] or
+        return (data.get("recovered",False) or (game["doc"] is not None and not data.get("game_session_id")) or current()!=data["saved_snapshot"] or
                 valid_evidence(data.get("recognition",{}),current())!=data.get("saved_recognition",{}))
 
     def update_summary():
@@ -364,7 +368,7 @@ def gui(smoke_test=False):
         approval_progress["value"]=100*approved/max(1,total)
         progress_text.set(f"{approved:,} of {total:,} lines approved  ·  {missing:,} missing  ·  {plan.ambiguous:,} unresolved takes")
         unsaved=" *unsaved*" if dirty(data) else ""
-        name=data["project_path"].name if data["project_path"] else data["script"].name
+        name=(data.get("game_session_name") or data["script"].name) if game["doc"] else (data["project_path"].name if data["project_path"] else data["script"].name)
         status.set(f"{name}{unsaved} · {approved}/{len(data['lines'])} lines approved · {missing} missing · "
                    f"{len(snap.slots)} audio regions · {plan.unassigned} unassigned · {plan.ambiguous} unresolved takes · "
                    f"{len(data['suggestions'])//2} possible swaps. Words not verified automatically. "
@@ -628,6 +632,21 @@ def gui(smoke_test=False):
     def save_current():
         data=state["data"]
         if not data or state["busy"]: return False
+        if game["doc"] is not None:
+            try:
+                updated,key=put_session(game["doc"],game["path"],data,current(),locations["output"],data.get("game_session_id"))
+                save_game(game["path"],updated)
+                game["doc"]=updated
+                data["game_session_id"]=key
+                data["game_session_name"]=get_session(updated,key)["name"]
+                data["saved_snapshot"]=current()
+                data["saved_recognition"]=valid_evidence(data.get("recognition",{}),current())
+                data["recovered"]=False
+                update_summary()
+                return True
+            except (OSError,ValueError) as exc:
+                messagebox.showerror("Could not save game session",str(exc),parent=root)
+                return False
         target=data["project_path"]
         if not target:
             p=filedialog.asksaveasfilename(defaultextension=".s2a",initialfile=data["script"].stem+".s2a",
@@ -699,6 +718,112 @@ def gui(smoke_test=False):
             except Exception as exc:
                 results.put((generation,None,str(exc)))
         threading.Thread(target=work,daemon=True).start()
+
+    def clear_session():
+        nonlocal view
+        stop()
+        state["generation"]+=1
+        state["data"]=None
+        view=View.full(1)
+        table.delete(*table.get_children())
+        clear_filters()
+        refresh()
+        status.set("Select a script and recording, then Analyze.")
+
+    def use_game(path,document):
+        nonlocal syncing
+        game.update(path=Path(path).resolve(),doc=document)
+        game_label.set(document["name"])
+        clear_session()
+        settings=settings_values(document,game["path"])
+        syncing=True
+        try:
+            values["script"].set("")
+            values["audio"].set("")
+            values["character"].set("")
+        finally:syncing=False
+        locations["output"]=settings["output"]
+        root.title(f"Speech4Games 1.5 — {document['name']}")
+
+    def create_game(path,document):
+        if state["busy"] or not allow_replace():return
+        try:
+            save_game(path,document,create=True)
+            use_game(path,document)
+            game_manager()
+        except (OSError,ValueError) as exc:messagebox.showerror("Cannot create game",str(exc),parent=root)
+
+    def open_game(path=None):
+        if state["busy"] or not allow_replace():return
+        if path is None:
+            p=filedialog.askopenfilename(parent=root,filetypes=[("Speech4Games game project","*.s4g")])
+            if not p:return
+            path=Path(p)
+        try:
+            document=load_game(path)
+            use_game(path,document)
+            game_manager()
+        except (OSError,ValueError) as exc:messagebox.showerror("Cannot open game",str(exc),parent=root)
+
+    def update_game(document):
+        save_game(game["path"],document)
+        game["doc"]=document
+        game_label.set(document["name"])
+        root.title(f"Speech4Games 1.5 — {document['name']}")
+        data=state["data"]
+        if data and data.get("game_session_id"):
+            data["game_session_name"]=get_session(document,data["game_session_id"])["name"]
+            update_summary()
+
+    def new_game_session():
+        if state["busy"] or not allow_replace():return
+        settings=settings_values(game["doc"],game["path"])
+        script=filedialog.askopenfilename(parent=root,title="Choose the recording-session script sheet",
+                       initialdir=settings["batches"] or (str(Path(settings["master"]).parent) if settings["master"] else None),
+                       filetypes=[("AC HTML","*.html *.htm")])
+        if not script:return
+        audio=filedialog.askopenfilename(parent=root,title="Choose the session recording (Cancel for estimate only)",
+                                        initialdir=settings["recordings"] or None,filetypes=[("PCM WAV","*.wav")])
+        clear_session()
+        values["script"].set(script)
+        values["audio"].set(audio or "")
+        values["character"].set("")
+        locations["output"]=settings["output"]
+        status.set("New game session. Analyze, review, then Save to store it inside the game project.")
+
+    def open_game_session(key):
+        if state["busy"] or not allow_replace():return
+        stop()
+        state["generation"]+=1
+        generation=state["generation"]
+        state["busy"]=True
+        status.set("Opening game session and verifying source files…")
+        update_buttons()
+        previous=state["data"]
+        path,document=game["path"],game["doc"]
+        def work():
+            try:
+                started=time.perf_counter()
+                data=open_session(path,document,key,previous)
+                data["timing"]=f"Opened in {time.perf_counter()-started:.2f}s"
+                results.put((generation,data,None))
+            except Exception as exc:results.put((generation,None,str(exc)))
+        threading.Thread(target=work,daemon=True).start()
+
+    def game_manager():
+        if state["busy"]:return
+        from game_gui import show_game_manager
+        stop()
+        data=state["data"]
+        show_game_manager(root,game["path"],game["doc"],
+                          {"create":create_game,"new":new_game_dialog,"open":open_game,
+                           "update":update_game,"new_session":new_game_session,"session":open_game_session},
+                          data.get("game_session_id") if data else None)
+
+    def new_game_dialog():
+        if state["busy"]:return
+        from game_gui import show_game_manager
+        show_game_manager(root,None,None,{"create":create_game,"new":new_game_dialog,"open":open_game})
 
     def autosave():
         nonlocal last_recovery
@@ -1069,7 +1194,7 @@ def gui(smoke_test=False):
     ttk.Checkbutton(navigation,text="Snap",variable=snap_enabled).pack(side="left",padx=3)
     horizontal.configure(command=scroll_view)
 
-    open_button=ttk.Button(project_bar,text="Open project…",command=open_project)
+    open_button=ttk.Button(project_bar,text="Open game…",command=lambda:open_game())
     open_button.pack(side="left")
     save_button=ttk.Button(project_bar,text="Save",command=save_current)
     save_button.pack(side="left",padx=4)
@@ -1124,6 +1249,9 @@ def gui(smoke_test=False):
         show_quality(root,data,current,go,lambda i:commit(current().mark(i,"Needs review"),i))
 
     def production_manager():
+        if game["doc"] is not None:
+            game_manager()
+            return
         from production_gui import show_production
         stop()
         show_production(root,values["script"].get(),locations["output"])
@@ -1138,12 +1266,16 @@ def gui(smoke_test=False):
                          lambda a,b:commit(current().swap(a,b),a),
                          lambda i:commit(current().mark(i,"Needs review"),i),
                          selected_index(),on_change=update_summary)
-    ttk.Button(project_bar,text="Production…",command=production_manager).pack(side="right")
+    ttk.Button(project_bar,text="Game project…",command=game_manager).pack(side="right")
     ttk.Button(project_bar,text="Audio quality…",command=quality_manager).pack(side="right",padx=4)
     ttk.Button(project_bar,text="Verify speech…",command=recognition_manager).pack(side="right",padx=4)
     menu=tk.Menu(root)
     file_menu=tk.Menu(menu,tearoff=False)
-    file_menu.add_command(label="Open project…",command=open_project)
+    file_menu.add_command(label="New game project…",command=new_game_dialog)
+    file_menu.add_command(label="Open game project…",command=open_game)
+    file_menu.add_command(label="Game project manager…",command=game_manager)
+    file_menu.add_separator()
+    file_menu.add_command(label="Open standalone session…",command=open_project)
     file_menu.add_command(label="Open with relocated sources…",command=lambda:open_project(relocate=True))
     file_menu.add_command(label="Save project",command=save_current,accelerator="Ctrl+S")
     file_menu.add_command(label="Open last recovery…",command=lambda:open_project(recover=True))
@@ -1170,7 +1302,7 @@ def gui(smoke_test=False):
     menu.add_cascade(label="Tools",menu=tools_menu)
     help_menu=tk.Menu(menu,tearoff=False)
     help_menu.add_command(label="Quick guide",command=lambda:messagebox.showinfo("Quick guide","Analyze an HTML + WAV pair. Space previews; Enter approves and advances. Drag yellow handles or F2 to edit. Save projects with Ctrl+S. Export approved WAVs. Tools contains production and speech verification.",parent=root))
-    help_menu.add_command(label="About",command=lambda:messagebox.showinfo("About","Speech4Games 1.4\nFrom recorded dialogue to game-ready audio.\n\nAlign · Verify · Edit · Export\n\nLocal voice-over production for game developers.\nAutomatic alignment, non-destructive editing, review,\noptional offline speech recognition, quality control and production tracking.\n\nAdventure Creator script support · MIT license",parent=root))
+    help_menu.add_command(label="About",command=lambda:messagebox.showinfo("About","Speech4Games 1.5\nFrom recorded dialogue to game-ready audio.\n\nAlign · Verify · Edit · Export\n\nLocal voice-over production for game developers.\nAutomatic alignment, non-destructive editing, review,\noptional offline speech recognition, quality control and production tracking.\n\nAdventure Creator script support · MIT license",parent=root))
     menu.add_cascade(label="Help",menu=help_menu)
     root.configure(menu=menu)
     def change_theme(*_):
@@ -1202,12 +1334,16 @@ def gui(smoke_test=False):
     canvas.bind("<Button-4>",wheel)
     canvas.bind("<Button-5>",wheel)
     def close():
+        if state["busy"]:
+            messagebox.showinfo("Operation in progress","Finish the current operation before closing.",parent=root)
+            return
         if not allow_replace(): return
         stop()
         try:
             save_settings({**{k:v.get() for k,v in values.items()},**locations,**export_preferences,
                            "snap":"1" if snap_enabled.get() else "0","theme":theme_name.get(),
-                           "advanced":"1" if advanced_open.get() else "0"})
+                           "advanced":"1" if advanced_open.get() else "0",
+                           "last_game":str(game["path"]) if game["path"] else ""})
         except OSError as exc:
             messagebox.showwarning("Settings not saved",str(exc),parent=root)
         temp.cleanup()
@@ -1232,4 +1368,6 @@ def gui(smoke_test=False):
         return
     root.after(100,poll)
     root.after(30000,autosave)
+    if saved.get("last_game") and Path(saved["last_game"]).is_file():
+        root.after(150,lambda:open_game(Path(saved["last_game"])))
     root.mainloop()

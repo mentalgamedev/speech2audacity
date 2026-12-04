@@ -1,0 +1,286 @@
+"""Persistent game project hub. All UI actions run on the Tk thread."""
+from __future__ import annotations
+
+from pathlib import Path
+import queue
+import threading
+import tkinter as tk
+from tkinter import ttk,filedialog,messagebox,simpledialog
+
+from game_project import (FIELDS,new_game,configure_game,settings_values,overview,
+                          rename_session,remove_session)
+from production import write_report
+from ui_theme import configure_tags,active_palette
+
+
+def show_game_manager(parent,path,doc,actions,active_id=None):
+    window=tk.Toplevel(parent)
+    window.configure(background=active_palette(parent).background)
+    window.title("Speech4Games — Game project")
+    window.geometry("1180x760")
+    window.minsize(890,600)
+    window.transient(parent)
+    window.grab_set()
+    window.columnconfigure(0,weight=1)
+    window.rowconfigure(4,weight=1)
+    local={"doc":doc,"busy":False,"closed":False,"overview":None,"generation":0}
+    results=queue.Queue()
+    name=tk.StringVar(value=doc["name"] if doc else "New game project")
+    initial=settings_values(doc,path) if doc else {}
+    values={k:tk.StringVar(value=initial.get(k,"")) for k in FIELDS}
+    status=tk.StringVar(value="Create or open a game project." if not doc else "Save sessions in this game project; scan the optional Unity speech directory.")
+    query=tk.StringVar()
+    missing_only=tk.BooleanVar(value=False)
+
+    header=ttk.Frame(window,padding=10)
+    header.grid(row=0,column=0,sticky="ew")
+    ttk.Label(header,text="Game project",style="Title.TLabel").pack(side="left")
+    ttk.Button(header,text="New…",command=lambda:transition("new")).pack(side="right")
+    ttk.Button(header,text="Open .s4g…",command=lambda:transition("open")).pack(side="right",padx=5)
+
+    form=ttk.LabelFrame(window,text="Game settings",padding=8)
+    form.grid(row=1,column=0,sticky="ew",padx=10)
+    form.columnconfigure(1,weight=1)
+    ttk.Label(form,text="Game name").grid(row=0,column=0,sticky="w")
+    ttk.Entry(form,textvariable=name).grid(row=0,column=1,sticky="ew",padx=6,pady=2)
+    labels={"master":"Master AC script (optional)","unity":"Unity project directory (optional)",
+            "speech":"Unity speech folder (optional)","recordings":"Raw recordings folder",
+            "output":"Default WAV output folder","batches":"Recording sheets folder"}
+    for i,k in enumerate(FIELDS,1):
+        ttk.Label(form,text=labels[k]).grid(row=i,column=0,sticky="w")
+        ttk.Entry(form,textvariable=values[k]).grid(row=i,column=1,sticky="ew",padx=6,pady=2)
+        def browse(key=k):
+            start=values[key].get()
+            if key=="master":
+                p=filedialog.askopenfilename(parent=window,filetypes=[("AC HTML","*.html *.htm")],
+                                              initialdir=str(Path(start).parent) if start else None)
+            else:
+                p=filedialog.askdirectory(parent=window,initialdir=start or values["unity"].get() or None)
+            if p:values[key].set(p)
+        ttk.Button(form,text="Browse…",command=browse).grid(row=i,column=2,pady=1)
+
+    controls=ttk.Frame(window,padding=10)
+    controls.grid(row=2,column=0,sticky="ew")
+    settings_button=ttk.Button(controls,text="Save project settings" if doc else "Create game project…",style="Accent.TButton")
+    settings_button.pack(side="left")
+    overview_button=ttk.Button(controls,text="Refresh coverage")
+    overview_button.pack(side="left",padx=5)
+    verify_button=ttk.Button(controls,text="Verify entire Unity project",style="Accent.TButton")
+    verify_button.pack(side="left",padx=5)
+    report_button=ttk.Button(controls,text="Export inventory CSV…")
+    report_button.pack(side="right")
+    ttk.Label(window,textvariable=status,wraplength=1080,padding=(10,5)).grid(row=3,column=0,sticky="ew")
+
+    pane=ttk.Panedwindow(window,orient="horizontal")
+    pane.grid(row=4,column=0,sticky="nsew",padx=10,pady=5)
+    left=ttk.Frame(pane)
+    right=ttk.Frame(pane)
+    pane.add(left,weight=1)
+    pane.add(right,weight=3)
+    ttk.Label(left,text="Recording sessions",style="Section.TLabel").pack(anchor="w",pady=4)
+    sessions=ttk.Treeview(left,columns=("name","regions","approved"),show="headings",selectmode="browse",height=9)
+    for k,label,w in (("name","Session",185),("regions","Regions",65),("approved","Approved",75)):
+        sessions.heading(k,text=label)
+        sessions.column(k,width=w)
+    sessions.pack(fill="both",expand=True)
+    configure_tags(sessions)
+    session_buttons=ttk.Frame(left,padding=(0,5))
+    session_buttons.pack(fill="x")
+    new_button=ttk.Button(session_buttons,text="New session…",command=lambda:transition("new_session"))
+    new_button.pack(side="left")
+    open_button=ttk.Button(session_buttons,text="Open selected",command=lambda:transition("session",selected()))
+    open_button.pack(side="left",padx=4)
+    rename_button=ttk.Button(left,text="Rename selected…")
+    rename_button.pack(fill="x",pady=2)
+    remove_button=ttk.Button(left,text="Remove selected…")
+    remove_button.pack(fill="x",pady=2)
+
+    searchbar=ttk.Frame(right)
+    searchbar.pack(fill="x",pady=4)
+    ttk.Label(searchbar,text="Game dialogue coverage",style="Section.TLabel").pack(side="left")
+    ttk.Entry(searchbar,textvariable=query,width=19).pack(side="right")
+    ttk.Checkbutton(searchbar,text="Missing files only",variable=missing_only,command=lambda:fill_coverage()).pack(side="right",padx=4)
+    table=ttk.Treeview(right,columns=("name","character","recorded","approved","file","detail"),show="headings")
+    for k,label,w in (("name","Filename",135),("character","Character",90),("recorded","Takes",55),
+                      ("approved","Approved",65),("file","Unity files",90),("detail","Details",230)):
+        table.heading(k,text=label)
+        table.column(k,width=w,stretch=k in ("name","detail"))
+    table.pack(fill="both",expand=True)
+    configure_tags(table)
+    ttk.Button(window,text="Close",command=lambda:close()).grid(row=5,column=0,sticky="e",padx=10,pady=8)
+
+    def selected():
+        chosen=sessions.selection()
+        return chosen[0] if chosen else None
+
+    def fill_sessions():
+        keep=selected()
+        sessions.delete(*sessions.get_children())
+        if local["doc"]:
+            for entry in local["doc"]["sessions"]:
+                s=entry["session"]["current"]
+                label=entry["name"]+(" (active)" if entry["id"]==active_id else "")
+                sessions.insert("","end",iid=entry["id"],values=(label,len(s["slots"]),s["states"].count("Approved")))
+            if keep and sessions.exists(keep):sessions.selection_set(keep)
+
+    def fill_coverage(*_):
+        table.delete(*table.get_children())
+        report=local["overview"]
+        if report is None:return
+        entries={e.line.name.casefold():e for e in report.inventory.entries} if report.inventory else {}
+        for i,row in enumerate(report.rows):
+            line=row.line
+            if query.get().strip().casefold() not in " ".join((line.name,line.character,line.text)).casefold():continue
+            file=entries.get(line.name.casefold())
+            status_text=file.status if file else "Not scanned"
+            if missing_only.get() and status_text!="Missing":continue
+            details=[]
+            if row.outdated:details.append(f"{row.outdated} mismatched saved take(s)")
+            if row.approved>1:details.append("Multiple session approvals; choose preferred session manually")
+            if file:details.append(file.detail)
+            table.insert("","end",iid=str(i),values=(line.name,line.character,row.recorded,row.approved,status_text,"; ".join(details)),
+                         tags=(status_text,) if file else ())
+
+    def buttons(*_):
+        busy=local["busy"]
+        has=local["doc"] is not None
+        chosen=bool(selected())
+        for widget in (overview_button,verify_button,new_button):
+            widget.configure(state="normal" if has and not busy else "disabled")
+        for widget in (open_button,rename_button,remove_button):
+            widget.configure(state="normal" if has and chosen and not busy else "disabled")
+        report_button.configure(state="normal" if not busy and local["overview"] and local["overview"].inventory else "disabled")
+        settings_button.configure(state="disabled" if busy else "normal")
+
+    def changed():
+        local["generation"]+=1
+        local["overview"]=None
+        fill_coverage()
+        buttons()
+
+    def save_settings_action():
+        if local["busy"]:return
+        settings={k:v.get().strip() for k,v in values.items()}
+        if not local["doc"]:
+            p=filedialog.asksaveasfilename(parent=window,defaultextension=".s4g",initialfile=name.get()+".s4g",filetypes=[("Game project","*.s4g")])
+            if not p:return
+            try:new=new_game(name.get(),Path(p),settings)
+            except ValueError as exc:
+                messagebox.showerror("Invalid project",str(exc),parent=window);return
+            close()
+            actions["create"](Path(p),new)
+            return
+        try:
+            new=configure_game(local["doc"],path,name.get(),settings)
+            actions["update"](new)
+            local["doc"]=new
+            changed()
+            status.set("Game settings saved. Refresh coverage to inspect the new references.")
+        except (OSError,ValueError) as exc:messagebox.showerror("Cannot save",str(exc),parent=window)
+
+    def scan_action(verify):
+        if local["busy"] or not local["doc"]:return
+        # Always scan the persisted settings, not unsaved entry fields.
+        if name.get().strip()!=local["doc"]["name"] or any(values[k].get().strip()!=settings_values(local["doc"],path)[k] for k in FIELDS):
+            messagebox.showinfo("Save settings","Save the changed game settings before scanning.",parent=window)
+            return
+        generation=local["generation"]
+        document=local["doc"]
+        local["busy"]=True
+        status.set("Scanning master dialogue and Unity speech files…" if verify else "Reading saved session coverage…")
+        buttons()
+        def work():
+            try:results.put((generation,overview(document,path,verify),None))
+            except Exception as exc:results.put((generation,None,str(exc)))
+        threading.Thread(target=work,daemon=True).start()
+
+    def poll():
+        if local["closed"]:return
+        try:
+            while True:
+                generation,report,error=results.get_nowait()
+                local["busy"]=False
+                if generation!=local["generation"]:continue
+                if error:
+                    local["overview"]=None
+                    status.set("Scan failed: "+error)
+                    messagebox.showerror("Scan failed",error,parent=window)
+                else:
+                    local["overview"]=report
+                    n=len(report.rows)
+                    recorded=sum(bool(r.recorded) for r in report.rows)
+                    approved=sum(r.approved==1 for r in report.rows)
+                    summary=f"{report.basis} · {n:,} lines · {recorded:,} with saved takes · {approved:,} with one saved approval"
+                    if report.inventory:
+                        counts=report.inventory.summary()
+                        found=n-counts["Missing"]
+                        summary+=f"\nUnity: {found:,} filename matches · {counts['Present']:,} present · {counts['Missing']:,} missing · {counts['Check']+counts['Duplicate']:,} need attention · {len(report.inventory.orphans):,} unmatched files"
+                    if report.unavailable:summary+=f"\n{len(report.unavailable)} session(s) have no available recording path."
+                    if report.conflicts:summary+=f"\n{len(report.conflicts)} conflicting filenames in saved sheets."
+                    status.set(summary)
+                fill_coverage()
+                buttons()
+        except queue.Empty:pass
+        window.after(100,poll)
+
+    def export():
+        report=local["overview"]
+        if not report or not report.inventory:return
+        p=filedialog.asksaveasfilename(parent=window,defaultextension=".csv",initialfile="voiceover_inventory.csv",filetypes=[("CSV","*.csv")])
+        if p:
+            try:write_report(p,report.inventory)
+            except OSError as exc:messagebox.showerror("Export failed",str(exc),parent=window)
+
+    def rename():
+        key=selected()
+        if not key:return
+        old=next(e["name"] for e in local["doc"]["sessions"] if e["id"]==key)
+        label=simpledialog.askstring("Rename session","Session name:",initialvalue=old,parent=window)
+        if not label:return
+        try:
+            new=rename_session(local["doc"],key,label)
+            actions["update"](new)
+            local["doc"]=new
+            fill_sessions()
+        except (OSError,ValueError) as exc:messagebox.showerror("Cannot rename",str(exc),parent=window)
+
+    def remove():
+        key=selected()
+        if not key:return
+        if key==active_id:
+            messagebox.showinfo("Active session","Switch to another session or create a new one before removing this session.",parent=window);return
+        if not messagebox.askyesno("Remove session","Remove its metadata from this game project? Original HTML and WAV files will remain untouched.",parent=window):return
+        try:
+            new=remove_session(local["doc"],key)
+            actions["update"](new)
+            local["doc"]=new
+            changed()
+            fill_sessions()
+        except (OSError,ValueError) as exc:messagebox.showerror("Cannot remove",str(exc),parent=window)
+
+    def close():
+        if local["busy"]:
+            messagebox.showinfo("Scan in progress","The current read-only scan must finish before closing.",parent=window)
+            return False
+        local["closed"]=True
+        window.destroy()
+        return True
+
+    def transition(action,*args):
+        if action=="session" and not args[0]:return
+        if close():actions[action](*args)
+
+    settings_button.configure(command=save_settings_action)
+    overview_button.configure(command=lambda:scan_action(False))
+    verify_button.configure(command=lambda:scan_action(True))
+    report_button.configure(command=export)
+    rename_button.configure(command=rename)
+    remove_button.configure(command=remove)
+    sessions.bind("<<TreeviewSelect>>",buttons)
+    sessions.bind("<Double-1>",lambda e:transition("session",selected()))
+    query.trace_add("write",fill_coverage)
+    window.protocol("WM_DELETE_WINDOW",close)
+    fill_sessions()
+    buttons()
+    window.after(100,poll)
+    return window

@@ -349,18 +349,24 @@ def resolve_source(project_path,key,inputs,relative,hashes,overrides):
     raise ValueError(f"Source {key} missing or changed. Use File > Open with relocated sources and select the original unchanged file.")
 
 
+def session_document(path,data,snapshot,output=""):
+    """Build portable session metadata for a standalone or game-level project."""
+    path=Path(path).resolve()
+    return {"version":2,"inputs":data["inputs"],"hashes":data["hashes"],
+         "duration":data["duration"],"summary":data["summary"],
+         "names":[line.name for line in data["lines"]],
+         "current":encode(snapshot),"original":encode(data["original"]),
+         "output":output,"relative_sources":relative_sources(path,data),
+         "recognition":valid_evidence(data.get("recognition",{}),snapshot)}
+
+
 def save_project(path,data,snapshot,output="",backup=False):
     """Save metadata atomically, never copying the source audio or HTML."""
     path=Path(path).resolve()
     for source in (data["script"],data["audio"]):
         if source and path==Path(source).resolve():
             raise ValueError("Project cannot replace an input file.")
-    obj={"version":2,"inputs":data["inputs"],"hashes":data["hashes"],
-         "duration":data["duration"],"summary":data["summary"],
-         "names":[line.name for line in data["lines"]],
-         "current":encode(snapshot),"original":encode(data["original"]),
-         "output":output,"relative_sources":relative_sources(path,data),
-         "recognition":valid_evidence(data.get("recognition",{}),snapshot)}
+    obj=session_document(path,data,snapshot,output)
     tmp=None
     try:
         with tempfile.NamedTemporaryFile(mode="w",encoding="utf-8",dir=path.parent,delete=False) as handle:
@@ -384,9 +390,13 @@ def save_project(path,data,snapshot,output="",backup=False):
 
 
 def load_project(path,overrides=None,previous=None):
+    path=Path(path).resolve()
+    return load_session_document(path,json.loads(path.read_text(encoding="utf-8")),overrides,previous)
+
+
+def load_session_document(path,obj,overrides=None,previous=None):
     try:
         path=Path(path).resolve()
-        obj=json.loads(path.read_text(encoding="utf-8"))
         version=obj["version"]
         if version not in (1,2): raise ValueError("Unsupported project version.")
         inputs=obj["inputs"]

@@ -322,7 +322,7 @@ def launch():
     """Shared entry point for the current and legacy launchers."""
     import sys
     if "--smoke-test" in sys.argv:
-        import review_gui, production_gui, recognition_gui, quality_gui
+        import review_gui, production_gui, recognition_gui, quality_gui, game_gui
         review_gui.gui(smoke_test=True)
     else:
         main()

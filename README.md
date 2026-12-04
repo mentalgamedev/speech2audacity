@@ -155,6 +155,16 @@ The main editor has distinct input, project, transport, timeline, review and exp
 
 The Windows executable smoke test now constructs the actual main editor and exercises both themes and the advanced-settings panel. It is not a substitute for interactive Windows playback and editing tests.
 
+## Game-level projects (v1.5)
+
+Open **Game project…** or **File > New game project** and create a single `.s4g` file for your game. Set the optional master Adventure Creator HTML script, Unity project and Speech folder, raw recordings directory, default WAV output and recording sheets directory. Save the settings. Use **New session** to choose a sheet and WAV, analyze, review and Save. Save embeds the active session metadata in the game project, including regions, assignments, approvals, recognition evidence, source fingerprints and output path. Open a saved session from the manager to continue editing. The raw HTML and WAV remain external. The project keeps one previous-version backup; keep regular backups of your source files too. Standalone session functionality is retained but not required.
+
+Use **Refresh coverage** to compare saved session manifests to the master script. If no master is set, the dashboard uses the union of saved session sheets and explicitly warns that coverage may be incomplete. Mismatched dialogue is not counted as current approved coverage. Saved approval counts do not verify audio fingerprints or exported files; session loading checks the source fingerprints. The game manager marks missing source recordings and multiple approvals across sessions; cross-session take selection remains manual.
+
+**Verify entire Unity project** recursively scans the configured Speech directory and compares filename stems to all expected lines. Unique valid top-level PCM WAVs are Present, nested or case-mismatched matches and non-WAV audio are Check, multiple matches Duplicate, and unmatched expected names Missing. Nested matches count as filename matches, not verified Adventure Creator resource paths. Export the inventory CSV for the entire project. This is read-only and never alters Unity assets. Full expected resource-path validation and language-specific targets are planned next.
+
+The game project remembers its references using absolute and relative paths; move the directory with its sources to retain them. The last game project is reopened on startup if available. The old standalone recovery file remains available for unsaved session edits; explicit saves update the game project and its backup. Keep proprietary .s4g projects, scripts and reports out of the public repository.
+
 ## Development
 
     py -m unittest -v

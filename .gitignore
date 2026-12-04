@@ -245,3 +245,7 @@ voiceover_inventory*.csv
 
 # Private audio quality reports
 audio_quality*.csv
+
+# Private game projects
+*.s4g
+*.s4g.bak
