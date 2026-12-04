@@ -72,6 +72,8 @@ def show_game_manager(parent,path,doc,actions,active_id=None):
     language_button.pack(side="left",padx=4)
     target_picker=ttk.Combobox(controls,textvariable=target,values=("Original",*language_targets(doc,path)) if doc else ("Original",),state="readonly",width=14)
     target_picker.pack(side="left",padx=4)
+    revision_button=ttk.Button(header,text="Script revisions…",command=lambda:revisions())
+    revision_button.pack(side="right",padx=5)
     report_button=ttk.Button(controls,text="Export inventory CSV…")
     report_button.pack(side="right")
     ttk.Label(window,textvariable=status,wraplength=1080,padding=(10,5)).grid(row=3,column=0,sticky="ew")
@@ -141,6 +143,7 @@ def show_game_manager(parent,path,doc,actions,active_id=None):
             status_text=file.status if file else "Not scanned"
             if missing_only.get() and status_text!="Missing":continue
             details=[]
+            if report.pending and line.id in report.pending:details.append("Pending script changes: "+", ".join(report.pending[line.id]))
             if row.outdated:details.append(f"{row.outdated} mismatched saved take(s)")
             if row.approved>1:details.append("Multiple session approvals; choose preferred session manually")
             if file:
@@ -155,7 +158,7 @@ def show_game_manager(parent,path,doc,actions,active_id=None):
         has=local["doc"] is not None
         chosen=bool(selected())
         target_picker.configure(state="readonly" if has and not busy else "disabled")
-        for widget in (overview_button,verify_button,new_button,language_button):
+        for widget in (overview_button,verify_button,new_button,language_button,revision_button):
             widget.configure(state="normal" if has and not busy else "disabled")
         for widget in (open_button,rename_button,remove_button):
             widget.configure(state="normal" if has and chosen and not busy else "disabled")
@@ -187,6 +190,18 @@ def show_game_manager(parent,path,doc,actions,active_id=None):
             changed()
             status.set("Game settings saved. Refresh coverage to inspect the new references.")
         except (OSError,ValueError) as exc:messagebox.showerror("Cannot save",str(exc),parent=window)
+
+    def revisions():
+        if local["busy"] or not local["doc"]:return
+        from revision_gui import show_revisions
+        def save_updated(updated):
+            actions["update"](updated)
+            local["doc"]=updated
+            if target.get()=="Original":
+                values["master"].set(settings_values(updated,path)["master"])
+            changed()
+            status.set("Script revision saved. Refresh coverage to view current work.")
+        show_revisions(window,path,local["doc"],target.get(),save_updated)
 
     def edit_languages():
         if local["busy"] or not local["doc"]:return
@@ -292,6 +307,7 @@ def show_game_manager(parent,path,doc,actions,active_id=None):
                         counts=report.inventory.summary()
                         found=n-counts["Missing"]
                         summary+=f"\nUnity: {found:,} filename matches · {counts['Present']:,} accepted path/filename matches · {counts['Missing']:,} missing · {counts['Check']+counts['Duplicate']:,} need attention · {len(report.inventory.orphans):,} unmatched files"
+                    if report.revision_message:summary+="\n"+report.revision_message
                     if report.unavailable:summary+=f"\n{len(report.unavailable)} session(s) have no available recording path."
                     if report.conflicts:summary+=f"\n{len(report.conflicts)} conflicting filenames in saved sheets."
                     status.set(summary)

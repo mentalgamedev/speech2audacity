@@ -173,6 +173,16 @@ Use **Languages…** in the game manager to add separate named verification targ
 
 This verifies naming-convention Resources placement **within the selected scan folder**, not Unity import success, Addressables, asset bundles, manually linked audio clips, fallback language settings, or duplicate Resources paths elsewhere in the Unity project. Choose the correct folder and export a complete script for the relevant language. [Adventure Creator's official voice-file workflow](https://adventurecreator.org/tutorials/playing-voice-files).
 
+## Incremental dialogue production (v1.7)
+
+In the game manager, select the language target and open **Script revisions…**. Compare the configured complete master HTML and capture its initial baseline. Capture does not certify that existing audio matches the text. When the game changes, choose a newly exported full sheet (or re-preview the same updated file), inspect the changes, and import the revision. The project saves the current script snapshot, last imported changes and unresolved work by unique speech ID. Reordering alone does not count as a change. Duplicate speech IDs prevent revision tracking rather than allowing ambiguous matches.
+
+Dialogue, speaker, filename and resource-path changes are distinguished from added and removed lines. Unresolved changes survive subsequent imports; removed lines leave the active worklist but remain in the latest change preview when removed. Existing sessions and audio are never deleted or rewritten. Resolve selected changes explicitly only after checking current audio. A file with the expected name cannot automatically clear a changed-text warning. Each language has its own revision baseline.
+
+**Refresh pending work** combines changes with current saved takes and the optional Unity scan. **Generate recording sheets** produces current HTML subsets for new/changed dialogue and missing audio without one current saved approved take. Already approved current takes, multiple approved takes and path-only changes are listed separately to avoid unnecessary re-recording. Optional asset checks can be included. Batches preserve IDs, character, text, paths and master order within each character. Existing batch files are not overwritten. Use a new folder for each batch run.
+
+The game editor blocks WAV and label export if the selected session lines no longer match the configured original master sheet by ID, dialogue, speaker or filename (and resource path when both sheets specify it). This prevents accidental replacement with obsolete takes. This check is scoped to the game project's original-language sessions; standalone sessions are unchanged. Language targets currently track script revisions and file coverage, not translated session approvals.
+
 ## Development
 
     py -m unittest -v

@@ -28,7 +28,7 @@ except ImportError:
 
 def gui(smoke_test=False):
     root = tk.Tk()
-    root.title("Speech4Games 1.6 — Alignment & review")
+    root.title("Speech4Games 1.7 — Alignment & review")
     root.geometry("1240x850")
     root.minsize(900,650)
     if smoke_test: root.withdraw()
@@ -743,7 +743,7 @@ def gui(smoke_test=False):
             values["character"].set("")
         finally:syncing=False
         locations["output"]=settings["output"]
-        root.title(f"Speech4Games 1.6 — {document['name']}")
+        root.title(f"Speech4Games 1.7 — {document['name']}")
 
     def create_game(path,document):
         if state["busy"] or not allow_replace():return
@@ -769,7 +769,7 @@ def gui(smoke_test=False):
         save_game(game["path"],document)
         game["doc"]=document
         game_label.set(document["name"])
-        root.title(f"Speech4Games 1.6 — {document['name']}")
+        root.title(f"Speech4Games 1.7 — {document['name']}")
         data=state["data"]
         if data and data.get("game_session_id"):
             data["game_session_name"]=get_session(document,data["game_session_id"])["name"]
@@ -1084,6 +1084,18 @@ def gui(smoke_test=False):
         if not plan.regions:
             messagebox.showinfo("Nothing to export",plan.summary,parent=root)
             return None
+        if game["doc"] is not None:
+            from script_revisions import incompatible_exports
+            master=settings_values(game["doc"],game["path"])["master"]
+            if master:
+                try:
+                    invalid=incompatible_exports(read_script(Path(master)),data["lines"],plan.regions)
+                except (OSError,ValueError) as exc:
+                    messagebox.showerror("Cannot verify current master script",str(exc),parent=root)
+                    return None
+                if invalid:
+                    messagebox.showerror("Outdated dialogue",f"{len(invalid)} export line(s) no longer match the game master sheet. Re-record or use a current session before exporting. Examples: "+", ".join(invalid[:5]),parent=root)
+                    return None
         warning=("\n\nThis export includes lines you have not approved."
                  if not plan.approved_only and (plan.unreviewed or plan.needs_review) else "")
         if not messagebox.askyesno(title,plan.summary+warning+"\n\nContinue?",parent=root):
@@ -1302,7 +1314,7 @@ def gui(smoke_test=False):
     menu.add_cascade(label="Tools",menu=tools_menu)
     help_menu=tk.Menu(menu,tearoff=False)
     help_menu.add_command(label="Quick guide",command=lambda:messagebox.showinfo("Quick guide","Analyze an HTML + WAV pair. Space previews; Enter approves and advances. Drag yellow handles or F2 to edit. Save projects with Ctrl+S. Export approved WAVs. Tools contains production and speech verification.",parent=root))
-    help_menu.add_command(label="About",command=lambda:messagebox.showinfo("About","Speech4Games 1.6\nFrom recorded dialogue to game-ready audio.\n\nAlign · Verify · Edit · Export\n\nLocal voice-over production for game developers.\nAutomatic alignment, non-destructive editing, review,\noptional offline speech recognition, quality control and production tracking.\n\nAdventure Creator script support · MIT license",parent=root))
+    help_menu.add_command(label="About",command=lambda:messagebox.showinfo("About","Speech4Games 1.7\nFrom recorded dialogue to game-ready audio.\n\nAlign · Verify · Edit · Export\n\nLocal voice-over production for game developers.\nAutomatic alignment, non-destructive editing, review,\noptional offline speech recognition, quality control and production tracking.\n\nAdventure Creator script support · MIT license",parent=root))
     menu.add_cascade(label="Help",menu=help_menu)
     root.configure(menu=menu)
     def change_theme(*_):

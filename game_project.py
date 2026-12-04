@@ -15,6 +15,7 @@ from speech2audacity import Line,read_script
 from project import decode,session_document,load_session_document,UNASSIGNED
 from production import Inventory
 from ac_integration import scan_ac
+from script_revisions import validate_revisions,revision_status
 
 FIELDS=("master","unity","speech","recordings","output","batches")
 FORMAT="Speech4Games"
@@ -44,7 +45,7 @@ def new_game(name,path,settings=None):
     if not name.strip():raise ValueError("Enter a game project name.")
     return {"format":FORMAT,"version":1,"name":name.strip(),
             "paths":{k:reference((settings or {}).get(k,""),path) for k in FIELDS},
-            "sessions":[],"language_targets":{}}
+            "sessions":[],"language_targets":{},"script_revisions":{}}
 
 
 def configure_game(doc,path,name,settings):
@@ -76,6 +77,7 @@ def remove_language_target(doc,name):
     result=deepcopy(doc)
     if name not in result.get("language_targets",{}):raise ValueError("Unknown language target.")
     del result["language_targets"][name]
+    result.get("script_revisions",{}).pop(name,None)
     return result
 
 
@@ -105,6 +107,7 @@ def validate_game(doc):
             for ref in target.values():
                 if set(ref)!={"absolute","relative"} or any(not isinstance(v,str) for v in ref.values()) or not ref["absolute"]:
                     raise ValueError("Invalid language path reference.")
+        validate_revisions(doc)
         ids=set()
         if not isinstance(doc["sessions"],list):raise ValueError("Invalid session list.")
         for entry in doc["sessions"]:
@@ -264,6 +267,8 @@ class Overview:
     basis: str
     conflicts: tuple[str,...]
     unavailable: tuple[str,...]
+    revision_message: str=""
+    pending: dict|None=None
 
 
 def overview(doc,path,verify=False,language="Original"):
@@ -275,7 +280,8 @@ def overview(doc,path,verify=False,language="Original"):
         lines=read_script(Path(target["master"]))
         rows=tuple(Coverage(line,0,0,0) for line in lines)
         inventory=scan_ac(lines,target["speech"]) if verify else None
-        return Overview(rows,inventory,f"{language} master sheet — file coverage only; session approvals not tracked",(),())
+        message,pending=revision_status(doc,lines,language) if doc.get("script_revisions",{}).get(language) else ("No script baseline captured",{})
+        return Overview(rows,inventory,f"{language} master sheet — file coverage only; session approvals not tracked",(),(),message,pending)
     by_name={}
     conflicts=set()
     if settings["master"]:
@@ -318,4 +324,5 @@ def overview(doc,path,verify=False,language="Original"):
         if not settings["speech"]:raise ValueError("Set the optional Unity speech folder first.")
         if not lines:raise ValueError("Set a master script or save at least one recording session first.")
         inventory=scan_ac(lines,settings["speech"])
-    return Overview(rows,inventory,basis,tuple(sorted(conflicts)),tuple(unavailable))
+    message,pending=revision_status(doc,lines) if settings["master"] and lines and doc.get("script_revisions",{}).get("Original") else ("No script baseline captured",{})
+    return Overview(rows,inventory,basis,tuple(sorted(conflicts)),tuple(unavailable),message,pending)
