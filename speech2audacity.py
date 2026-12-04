@@ -18,6 +18,7 @@ class Line:
     character: str
     text: str
     name: str
+    resource_path: str = ""  # Extensionless path from AC's Audio file field, when supplied.
 
 
 @dataclass(frozen=True)
@@ -80,8 +81,10 @@ def read_script(path: Path, character: str | None = None) -> list[Line]:
         if character and speaker.casefold() != character.casefold():
             continue
         identifier = table["line id"]
-        name = table.get("audio file", "").replace("\\", "/").rsplit("/", 1)[-1]
-        name = re.sub(r"\.(wav|ogg|mp3|aiff?|flac)$", "", name, flags=re.I)
+        audio_path = table.get("audio file", "").replace("\\", "/").strip()
+        audio_path = re.sub(r"\.(wav|ogg|mp3|aiff?|flac)$", "", audio_path, flags=re.I)
+        name = audio_path.rsplit("/", 1)[-1]
+        resource_path = audio_path if "/" in audio_path else ""
         if not name or not identifier or "line text" not in table:
             raise ValueError(f"Incomplete speech table for line {identifier!r}")
         if (re.search(r'[<>:"/\\|?*\x00-\x1f]', name)
@@ -91,7 +94,7 @@ def read_script(path: Path, character: str | None = None) -> list[Line]:
         if name.casefold() in seen:
             raise ValueError(f"Duplicate audio filename: {name}")
         seen.add(name.casefold())
-        lines.append(Line(identifier, speaker, table["line text"], name))
+        lines.append(Line(identifier, speaker, table["line text"], name, resource_path))
     if not lines:
         raise ValueError("No matching speech tables found in script.")
     return lines

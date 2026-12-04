@@ -14,6 +14,10 @@ Speech4Games combines automated alignment, manual review, non-destructive audio 
 4. Save the game settings and use Verify entire Unity project to recursively compare expected filenames to existing audio. Nested or duplicate matches require attention; presence alone does not confirm the dialogue or runtime resource path.
 5. The master script establishes the full expected coverage. Without one, coverage is limited to the saved session sheets. Source recordings remain external and must be preserved.
 
+## Verify AC speech paths and languages
+
+Set the original master sheet and Speech folder in your game project. Verify entire Unity project checks the actual extensionless Resources-relative paths where the sheet provides them. A file with the right basename in the wrong folder is Check, not Present. Duplicate means competing candidates at the expected path (or multiple filename-only candidates for legacy sheets). The report lists expected and found paths. Use Languages to add additional master-sheet/folder pairs and select the target before scanning. This is a read-only naming-convention check, not a Unity runtime or import test. Language-specific session approvals and automatic routing of exports into nested Resources paths are not yet supported; export into a staging directory and place the files according to the report.
+
 ## First session
 1. Export an Adventure Creator HTML script sheet. Record exactly one take per line in sheet order, with clear pauses. A session can contain several characters. Bounce a single integer PCM WAV (16 or 24 bit; 48 kHz mono is a practical starting point).
 2. Open the source application with run_windows.bat (Python 3.12+), or extract the Speech4Games-windows build artifact and launch Speech4Games.exe. Select the HTML and WAV; leave Automatic mode selected and click Analyze.

@@ -28,7 +28,7 @@ except ImportError:
 
 def gui(smoke_test=False):
     root = tk.Tk()
-    root.title("Speech4Games 1.5 — Alignment & review")
+    root.title("Speech4Games 1.6 — Alignment & review")
     root.geometry("1240x850")
     root.minsize(900,650)
     if smoke_test: root.withdraw()
@@ -743,7 +743,7 @@ def gui(smoke_test=False):
             values["character"].set("")
         finally:syncing=False
         locations["output"]=settings["output"]
-        root.title(f"Speech4Games 1.5 — {document['name']}")
+        root.title(f"Speech4Games 1.6 — {document['name']}")
 
     def create_game(path,document):
         if state["busy"] or not allow_replace():return
@@ -769,7 +769,7 @@ def gui(smoke_test=False):
         save_game(game["path"],document)
         game["doc"]=document
         game_label.set(document["name"])
-        root.title(f"Speech4Games 1.5 — {document['name']}")
+        root.title(f"Speech4Games 1.6 — {document['name']}")
         data=state["data"]
         if data and data.get("game_session_id"):
             data["game_session_name"]=get_session(document,data["game_session_id"])["name"]
@@ -1302,7 +1302,7 @@ def gui(smoke_test=False):
     menu.add_cascade(label="Tools",menu=tools_menu)
     help_menu=tk.Menu(menu,tearoff=False)
     help_menu.add_command(label="Quick guide",command=lambda:messagebox.showinfo("Quick guide","Analyze an HTML + WAV pair. Space previews; Enter approves and advances. Drag yellow handles or F2 to edit. Save projects with Ctrl+S. Export approved WAVs. Tools contains production and speech verification.",parent=root))
-    help_menu.add_command(label="About",command=lambda:messagebox.showinfo("About","Speech4Games 1.5\nFrom recorded dialogue to game-ready audio.\n\nAlign · Verify · Edit · Export\n\nLocal voice-over production for game developers.\nAutomatic alignment, non-destructive editing, review,\noptional offline speech recognition, quality control and production tracking.\n\nAdventure Creator script support · MIT license",parent=root))
+    help_menu.add_command(label="About",command=lambda:messagebox.showinfo("About","Speech4Games 1.6\nFrom recorded dialogue to game-ready audio.\n\nAlign · Verify · Edit · Export\n\nLocal voice-over production for game developers.\nAutomatic alignment, non-destructive editing, review,\noptional offline speech recognition, quality control and production tracking.\n\nAdventure Creator script support · MIT license",parent=root))
     menu.add_cascade(label="Help",menu=help_menu)
     root.configure(menu=menu)
     def change_theme(*_):

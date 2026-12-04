@@ -8,7 +8,7 @@ import tkinter as tk
 from tkinter import ttk,filedialog,messagebox,simpledialog
 
 from game_project import (FIELDS,new_game,configure_game,settings_values,overview,
-                          rename_session,remove_session)
+                          rename_session,remove_session,language_targets,set_language_target,remove_language_target)
 from production import write_report
 from ui_theme import configure_tags,active_palette
 
@@ -31,6 +31,7 @@ def show_game_manager(parent,path,doc,actions,active_id=None):
     status=tk.StringVar(value="Create or open a game project." if not doc else "Save sessions in this game project; scan the optional Unity speech directory.")
     query=tk.StringVar()
     missing_only=tk.BooleanVar(value=False)
+    target=tk.StringVar(value="Original")
 
     header=ttk.Frame(window,padding=10)
     header.grid(row=0,column=0,sticky="ew")
@@ -67,6 +68,10 @@ def show_game_manager(parent,path,doc,actions,active_id=None):
     overview_button.pack(side="left",padx=5)
     verify_button=ttk.Button(controls,text="Verify entire Unity project",style="Accent.TButton")
     verify_button.pack(side="left",padx=5)
+    language_button=ttk.Button(controls,text="Languages…",command=lambda:edit_languages())
+    language_button.pack(side="left",padx=4)
+    target_picker=ttk.Combobox(controls,textvariable=target,values=("Original",*language_targets(doc,path)) if doc else ("Original",),state="readonly",width=14)
+    target_picker.pack(side="left",padx=4)
     report_button=ttk.Button(controls,text="Export inventory CSV…")
     report_button.pack(side="right")
     ttk.Label(window,textvariable=status,wraplength=1080,padding=(10,5)).grid(row=3,column=0,sticky="ew")
@@ -127,6 +132,7 @@ def show_game_manager(parent,path,doc,actions,active_id=None):
         table.delete(*table.get_children())
         report=local["overview"]
         if report is None:return
+        translated=target.get()!="Original"
         entries={e.line.name.casefold():e for e in report.inventory.entries} if report.inventory else {}
         for i,row in enumerate(report.rows):
             line=row.line
@@ -137,15 +143,19 @@ def show_game_manager(parent,path,doc,actions,active_id=None):
             details=[]
             if row.outdated:details.append(f"{row.outdated} mismatched saved take(s)")
             if row.approved>1:details.append("Multiple session approvals; choose preferred session manually")
-            if file:details.append(file.detail)
-            table.insert("","end",iid=str(i),values=(line.name,line.character,row.recorded,row.approved,status_text,"; ".join(details)),
+            if file:
+                details.append(file.detail)
+                if file.expected:details.append("Expected: "+file.expected)
+                if file.files:details.append("Found: "+"; ".join(str(p.relative_to(report.inventory.root)) for p in file.files))
+            table.insert("","end",iid=str(i),values=(line.name,line.character,"—" if translated else row.recorded,"—" if translated else row.approved,status_text,"; ".join(details)),
                          tags=(status_text,) if file else ())
 
     def buttons(*_):
         busy=local["busy"]
         has=local["doc"] is not None
         chosen=bool(selected())
-        for widget in (overview_button,verify_button,new_button):
+        target_picker.configure(state="readonly" if has and not busy else "disabled")
+        for widget in (overview_button,verify_button,new_button,language_button):
             widget.configure(state="normal" if has and not busy else "disabled")
         for widget in (open_button,rename_button,remove_button):
             widget.configure(state="normal" if has and chosen and not busy else "disabled")
@@ -178,6 +188,71 @@ def show_game_manager(parent,path,doc,actions,active_id=None):
             status.set("Game settings saved. Refresh coverage to inspect the new references.")
         except (OSError,ValueError) as exc:messagebox.showerror("Cannot save",str(exc),parent=window)
 
+    def edit_languages():
+        if local["busy"] or not local["doc"]:return
+        dialog=tk.Toplevel(window)
+        dialog.configure(background=active_palette(window).background)
+        dialog.title("Language verification targets")
+        dialog.transient(window)
+        dialog.grab_set()
+        ttk.Label(dialog,text="Each language needs its own exported AC master sheet and actual speech folder. No original-language fallback is assumed.",wraplength=620,padding=10).pack(fill="x")
+        listing=ttk.Treeview(dialog,columns=("language","sheet","folder"),show="headings",height=6)
+        for key,label,width in (("language","Language",100),("sheet","Master sheet",240),("folder","Speech folder",240)):
+            listing.heading(key,text=label)
+            listing.column(key,width=width)
+        listing.pack(fill="both",expand=True,padx=10)
+        form=ttk.Frame(dialog,padding=10)
+        form.pack(fill="x")
+        form.columnconfigure(1,weight=1)
+        fields={k:tk.StringVar() for k in ("name","master","speech")}
+        for i,(k,label) in enumerate((("name","Language"),("master","Master HTML"),("speech","Speech folder"))):
+            ttk.Label(form,text=label).grid(row=i,column=0,sticky="w")
+            ttk.Entry(form,textvariable=fields[k],width=60).grid(row=i,column=1,sticky="ew",pady=3)
+            if k!="name":
+                def browse(key=k):
+                    p=filedialog.askopenfilename(parent=dialog,filetypes=[("AC HTML","*.html *.htm")]) if key=="master" else filedialog.askdirectory(parent=dialog)
+                    if p:fields[key].set(p)
+                ttk.Button(form,text="Browse…",command=browse).grid(row=i,column=2)
+        def fill():
+            listing.delete(*listing.get_children())
+            for label,t in language_targets(local["doc"],path).items():
+                listing.insert("","end",iid=label,values=(label,t["master"],t["speech"]))
+        def select(_=None):
+            chosen=listing.selection()
+            if chosen:
+                label=chosen[0]
+                t=language_targets(local["doc"],path)[label]
+                fields["name"].set(label)
+                for k,v in t.items():fields[k].set(v)
+        def apply(remove=False):
+            try:
+                if remove:
+                    chosen=listing.selection()
+                    if not chosen:return
+                    if not messagebox.askyesno("Remove language target","Remove this reference? No files will be deleted.",parent=dialog):return
+                    updated=remove_language_target(local["doc"],chosen[0])
+                else:
+                    updated=set_language_target(local["doc"],path,*(fields[k].get() for k in ("name","master","speech")))
+                actions["update"](updated)
+                local["doc"]=updated
+                target_picker.configure(values=("Original",*language_targets(updated,path)))
+                if target.get()!="Original" and target.get() not in language_targets(updated,path):target.set("Original")
+                changed()
+                fill()
+                status.set("Language targets saved. Select one to verify its entire sheet.")
+            except (OSError,ValueError) as exc:messagebox.showerror("Language target",str(exc),parent=dialog)
+        buttons_row=ttk.Frame(dialog,padding=10)
+        buttons_row.pack(fill="x")
+        ttk.Button(buttons_row,text="Add / update",command=apply,style="Accent.TButton").pack(side="left")
+        ttk.Button(buttons_row,text="Remove selected",command=lambda:apply(True)).pack(side="left",padx=5)
+        def done():
+            dialog.destroy()
+            window.grab_set()
+        ttk.Button(buttons_row,text="Done",command=done).pack(side="right")
+        dialog.protocol("WM_DELETE_WINDOW",done)
+        listing.bind("<<TreeviewSelect>>",select)
+        fill()
+
     def scan_action(verify):
         if local["busy"] or not local["doc"]:return
         # Always scan the persisted settings, not unsaved entry fields.
@@ -186,11 +261,12 @@ def show_game_manager(parent,path,doc,actions,active_id=None):
             return
         generation=local["generation"]
         document=local["doc"]
+        selected_language=target.get()
         local["busy"]=True
         status.set("Scanning master dialogue and Unity speech files…" if verify else "Reading saved session coverage…")
         buttons()
         def work():
-            try:results.put((generation,overview(document,path,verify),None))
+            try:results.put((generation,overview(document,path,verify,selected_language),None))
             except Exception as exc:results.put((generation,None,str(exc)))
         threading.Thread(target=work,daemon=True).start()
 
@@ -210,11 +286,12 @@ def show_game_manager(parent,path,doc,actions,active_id=None):
                     n=len(report.rows)
                     recorded=sum(bool(r.recorded) for r in report.rows)
                     approved=sum(r.approved==1 for r in report.rows)
-                    summary=f"{report.basis} · {n:,} lines · {recorded:,} with saved takes · {approved:,} with one saved approval"
+                    summary=f"{report.basis} · {n:,} lines"
+                    if target.get()=="Original":summary+=f" · {recorded:,} with saved takes · {approved:,} with one saved approval"
                     if report.inventory:
                         counts=report.inventory.summary()
                         found=n-counts["Missing"]
-                        summary+=f"\nUnity: {found:,} filename matches · {counts['Present']:,} present · {counts['Missing']:,} missing · {counts['Check']+counts['Duplicate']:,} need attention · {len(report.inventory.orphans):,} unmatched files"
+                        summary+=f"\nUnity: {found:,} filename matches · {counts['Present']:,} accepted path/filename matches · {counts['Missing']:,} missing · {counts['Check']+counts['Duplicate']:,} need attention · {len(report.inventory.orphans):,} unmatched files"
                     if report.unavailable:summary+=f"\n{len(report.unavailable)} session(s) have no available recording path."
                     if report.conflicts:summary+=f"\n{len(report.conflicts)} conflicting filenames in saved sheets."
                     status.set(summary)
@@ -279,6 +356,7 @@ def show_game_manager(parent,path,doc,actions,active_id=None):
     sessions.bind("<<TreeviewSelect>>",buttons)
     sessions.bind("<Double-1>",lambda e:transition("session",selected()))
     query.trace_add("write",fill_coverage)
+    target_picker.bind("<<ComboboxSelected>>",lambda e:(changed(),status.set("Target selected. Verify to scan its own speech folder.")))
     window.protocol("WM_DELETE_WINDOW",close)
     fill_sessions()
     buttons()
