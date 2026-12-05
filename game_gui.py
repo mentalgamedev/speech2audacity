@@ -74,6 +74,8 @@ def show_game_manager(parent,path,doc,actions,active_id=None):
     target_picker.pack(side="left",padx=4)
     revision_button=ttk.Button(header,text="Script revisions…",command=lambda:revisions())
     revision_button.pack(side="right",padx=5)
+    preferred_button=ttk.Button(header,text="Resolve takes…",command=lambda:choose_preferred())
+    preferred_button.pack(side="right",padx=5)
     report_button=ttk.Button(controls,text="Export inventory CSV…")
     report_button.pack(side="right")
     ttk.Label(window,textvariable=status,wraplength=1080,padding=(10,5)).grid(row=3,column=0,sticky="ew")
@@ -99,6 +101,8 @@ def show_game_manager(parent,path,doc,actions,active_id=None):
     open_button.pack(side="left",padx=4)
     rename_button=ttk.Button(left,text="Rename selected…")
     rename_button.pack(fill="x",pady=2)
+    relink_button=ttk.Button(left,text="Relink selected sources…",command=lambda:transition("relink",selected()))
+    relink_button.pack(fill="x",pady=2)
     remove_button=ttk.Button(left,text="Remove selected…")
     remove_button.pack(fill="x",pady=2)
 
@@ -148,6 +152,7 @@ def show_game_manager(parent,path,doc,actions,active_id=None):
             if row.approved>1:details.append("Multiple session approvals; choose preferred session manually")
             if file:
                 details.append(file.detail)
+                if file.verification:details.append(file.verification)
                 if file.expected:details.append("Expected: "+file.expected)
                 if file.files:details.append("Found: "+"; ".join(str(p.relative_to(report.inventory.root)) for p in file.files))
             table.insert("","end",iid=str(i),values=(line.name,line.character,"—" if translated else row.recorded,"—" if translated else row.approved,status_text,"; ".join(details)),
@@ -160,7 +165,8 @@ def show_game_manager(parent,path,doc,actions,active_id=None):
         target_picker.configure(state="readonly" if has and not busy else "disabled")
         for widget in (overview_button,verify_button,new_button,language_button,revision_button):
             widget.configure(state="normal" if has and not busy else "disabled")
-        for widget in (open_button,rename_button,remove_button):
+        preferred_button.configure(state="normal" if has and not busy and target.get()=="Original" and local["overview"] is not None else "disabled")
+        for widget in (open_button,rename_button,remove_button,relink_button):
             widget.configure(state="normal" if has and chosen and not busy else "disabled")
         report_button.configure(state="normal" if not busy and local["overview"] and local["overview"].inventory else "disabled")
         settings_button.configure(state="disabled" if busy else "normal")
@@ -190,6 +196,52 @@ def show_game_manager(parent,path,doc,actions,active_id=None):
             changed()
             status.set("Game settings saved. Refresh coverage to inspect the new references.")
         except (OSError,ValueError) as exc:messagebox.showerror("Cannot save",str(exc),parent=window)
+
+    def choose_preferred():
+        if local["busy"] or target.get()!="Original" or not local["overview"]:return
+        selected_rows=table.selection()
+        if len(selected_rows)!=1:
+            messagebox.showinfo("Select dialogue","Select a single coverage row with competing approvals.",parent=window)
+            return
+        from delivery import approved_candidates,select_preferred
+        line=local["overview"].rows[int(selected_rows[0])].line
+        candidates=approved_candidates(local["doc"],line)
+        if len(candidates)<2:
+            messagebox.showinfo("No competing approvals","This line has fewer than two current approved takes.",parent=window)
+            return
+        if any(k==active_id for k,_,_,_ in candidates):
+            messagebox.showinfo("Active session","Save and close the active session before changing its stored approval. Use File > Close active session.",parent=window)
+            return
+        dialog=tk.Toplevel(window)
+        dialog.title("Choose preferred approved take")
+        dialog.transient(window)
+        dialog.grab_set()
+        ttk.Label(dialog,text=line.text,wraplength=620,padding=10).pack(fill="x")
+        listing=tk.Listbox(dialog,width=90,height=8,exportselection=False)
+        listing.pack(padx=10,pady=5,fill="both",expand=True)
+        for k,i,r,h in candidates:
+            entry=next(e for e in local["doc"]["sessions"] if e["id"]==k)
+            listing.insert("end",f"{entry['name']} · region {i+1} · {r.start:.3f}–{r.end:.3f}s")
+        def done():
+            dialog.destroy()
+            window.grab_set()
+        def apply():
+            choice=listing.curselection()
+            if not choice:return
+            k,i,_,_=candidates[choice[0]]
+            if not messagebox.askyesno("Keep approval","Keep this existing approved take and mark the other approved takes Needs review? No audio will change.",parent=dialog):return
+            try:
+                updated=select_preferred(local["doc"],line,k,i)
+                actions["update"](updated)
+                local["doc"]=updated
+                changed()
+                fill_sessions()
+                done()
+                status.set("Preferred take saved. Refresh coverage.")
+            except (OSError,ValueError) as exc:messagebox.showerror("Cannot resolve takes",str(exc),parent=dialog)
+        ttk.Button(dialog,text="Keep selected approval",command=apply,style="Accent.TButton").pack(pady=5)
+        ttk.Button(dialog,text="Cancel",command=done).pack(pady=5)
+        dialog.protocol("WM_DELETE_WINDOW",done)
 
     def revisions():
         if local["busy"] or not local["doc"]:return
@@ -307,6 +359,8 @@ def show_game_manager(parent,path,doc,actions,active_id=None):
                         counts=report.inventory.summary()
                         found=n-counts["Missing"]
                         summary+=f"\nUnity: {found:,} filename matches · {counts['Present']:,} accepted path/filename matches · {counts['Missing']:,} missing · {counts['Check']+counts['Duplicate']:,} need attention · {len(report.inventory.orphans):,} unmatched files"
+                        verified=sum(e.verification=="Verified export" for e in report.inventory.entries)
+                        if target.get()=="Original":summary+=f" · {verified:,} checksum-verified current exports"
                     if report.revision_message:summary+="\n"+report.revision_message
                     if report.unavailable:summary+=f"\n{len(report.unavailable)} session(s) have no available recording path."
                     if report.conflicts:summary+=f"\n{len(report.conflicts)} conflicting filenames in saved sheets."
@@ -360,7 +414,7 @@ def show_game_manager(parent,path,doc,actions,active_id=None):
         return True
 
     def transition(action,*args):
-        if action=="session" and not args[0]:return
+        if action in ("session","relink") and not args[0]:return
         if close():actions[action](*args)
 
     settings_button.configure(command=save_settings_action)

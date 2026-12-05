@@ -249,3 +249,5 @@ audio_quality*.csv
 # Private game projects
 *.s4g
 *.s4g.bak
+
+*.s4g.recovery

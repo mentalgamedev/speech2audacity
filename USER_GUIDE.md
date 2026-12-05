@@ -26,6 +26,10 @@ Use Game project > Script revisions, select the complete master HTML and Compare
 
 For repeated or skipped dialogue, analyze the recording in Free takes mode. Open Tools > Local speech verification and choose Find script assignments. Run the local Whisper model, or reuse saved transcripts after verifying the original sources. Compare the suggested line and other candidates. Apply selected or all clear matches only after reviewing them; batch assignment is undoable and never approves audio. Repeated phrases may be ambiguous and require manual assignment. Listen, choose the preferred take and approve normally before export. The search covers the current session sheet, not the whole game library.
 
+## Deliver and verify approved speech
+
+Set your original master sheet and Unity Speech folder. Save the session, then Tools > Deliver approved WAVs to Unity. The exact Resources paths are used; differing existing files are not overwritten. Move or back up outdated files explicitly, or use ordinary WAV export into a staging folder. Verify entire Unity project reports SHA-256 verification against saved approved-take receipts. Resolve competing session approvals in the manager after listening to the candidates and closing the active session. Use Relink selected sources to locate unchanged HTML and WAV files, then Save. File > Recover game session restores game-specific unsaved edits if the saved project revision and source fingerprints still match.
+
 ## First session
 1. Export an Adventure Creator HTML script sheet. Record exactly one take per line in sheet order, with clear pauses. A session can contain several characters. Bounce a single integer PCM WAV (16 or 24 bit; 48 kHz mono is a practical starting point).
 2. Open the source application with run_windows.bat (Python 3.12+), or extract the Speech4Games-windows build artifact and launch Speech4Games.exe. Select the HTML and WAV; leave Automatic mode selected and click Analyze.

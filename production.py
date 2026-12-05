@@ -12,7 +12,7 @@ from speech2audacity import Line, read_script
 
 AUDIO_EXTENSIONS=frozenset((".wav",".ogg",".mp3",".aif",".aiff",".flac"))
 STATUSES=("Present","Missing","Check","Duplicate")
-REPORT_COLUMNS=("Character","Line ID","Filename","Dialogue","Status","Detail","Files","Expected AC path")
+REPORT_COLUMNS=("Character","Line ID","Filename","Dialogue","Status","Detail","Files","Expected AC path","Export verification")
 
 
 @dataclass(frozen=True)
@@ -22,6 +22,7 @@ class Entry:
     detail: str
     files: tuple[Path,...]=()
     expected: str=""
+    verification: str=""
 
 
 @dataclass(frozen=True)
@@ -110,9 +111,9 @@ def write_report(path,inventory):
         out.writerow(REPORT_COLUMNS)
         for e in inventory.entries:
             out.writerow([safe(x) for x in (e.line.character,e.line.id,e.line.name,e.line.text,
-                         e.status,e.detail,"; ".join(str(p.relative_to(inventory.root)) for p in e.files),e.expected or e.line.resource_path)])
+                         e.status,e.detail,"; ".join(str(p.relative_to(inventory.root)) for p in e.files),e.expected or e.line.resource_path,e.verification)])
         for p in inventory.orphans:
-            out.writerow(["","",safe(p.name),"","Orphan","Not in supplied master script",safe(p.relative_to(inventory.root)),""])
+            out.writerow(["","",safe(p.name),"","Orphan","Not in supplied master script",safe(p.relative_to(inventory.root)),"",""])
 
 
 def script_html(lines,title="Recording batch"):

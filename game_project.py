@@ -16,6 +16,7 @@ from project import decode,session_document,load_session_document,UNASSIGNED
 from production import Inventory
 from ac_integration import scan_ac
 from script_revisions import validate_revisions,revision_status
+from delivery import validate_receipts,verify_receipts
 
 FIELDS=("master","unity","speech","recordings","output","batches")
 FORMAT="Speech4Games"
@@ -108,6 +109,7 @@ def validate_game(doc):
                 if set(ref)!={"absolute","relative"} or any(not isinstance(v,str) for v in ref.values()) or not ref["absolute"]:
                     raise ValueError("Invalid language path reference.")
         validate_revisions(doc)
+        validate_receipts(doc)
         ids=set()
         if not isinstance(doc["sessions"],list):raise ValueError("Invalid session list.")
         for entry in doc["sessions"]:
@@ -323,6 +325,6 @@ def overview(doc,path,verify=False,language="Original"):
     if verify:
         if not settings["speech"]:raise ValueError("Set the optional Unity speech folder first.")
         if not lines:raise ValueError("Set a master script or save at least one recording session first.")
-        inventory=scan_ac(lines,settings["speech"])
+        inventory=verify_receipts(doc,scan_ac(lines,settings["speech"]))
     message,pending=revision_status(doc,lines) if settings["master"] and lines and doc.get("script_revisions",{}).get("Original") else ("No script baseline captured",{})
     return Overview(rows,inventory,basis,tuple(sorted(conflicts)),tuple(unavailable),message,pending)

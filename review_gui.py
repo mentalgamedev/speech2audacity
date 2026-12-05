@@ -28,7 +28,7 @@ except ImportError:
 
 def gui(smoke_test=False):
     root = tk.Tk()
-    root.title("Speech4Games 1.8 — Alignment & review")
+    root.title("Speech4Games 1.9 — Alignment & review")
     root.geometry("1240x850")
     root.minsize(900,650)
     if smoke_test: root.withdraw()
@@ -642,6 +642,8 @@ def gui(smoke_test=False):
                 data["saved_snapshot"]=current()
                 data["saved_recognition"]=valid_evidence(data.get("recognition",{}),current())
                 data["recovered"]=False
+                from game_recovery import clear_recovery
+                clear_recovery(game["path"])
                 update_summary()
                 return True
             except (OSError,ValueError) as exc:
@@ -743,7 +745,7 @@ def gui(smoke_test=False):
             values["character"].set("")
         finally:syncing=False
         locations["output"]=settings["output"]
-        root.title(f"Speech4Games 1.8 — {document['name']}")
+        root.title(f"Speech4Games 1.9 — {document['name']}")
 
     def create_game(path,document):
         if state["busy"] or not allow_replace():return
@@ -769,7 +771,7 @@ def gui(smoke_test=False):
         save_game(game["path"],document)
         game["doc"]=document
         game_label.set(document["name"])
-        root.title(f"Speech4Games 1.8 — {document['name']}")
+        root.title(f"Speech4Games 1.9 — {document['name']}")
         data=state["data"]
         if data and data.get("game_session_id"):
             data["game_session_name"]=get_session(document,data["game_session_id"])["name"]
@@ -791,8 +793,17 @@ def gui(smoke_test=False):
         locations["output"]=settings["output"]
         status.set("New game session. Analyze, review, then Save to store it inside the game project.")
 
-    def open_game_session(key):
+    def open_game_session(key,relink=False):
         if state["busy"] or not allow_replace():return
+        overrides={}
+        if relink:
+            entry=get_session(game["doc"],key)
+            if not entry:return
+            for source,types in (("script",[("AC HTML","*.html *.htm")]),("audio",[("PCM WAV","*.wav")])):
+                if entry["session"]["inputs"].get(source):
+                    p=filedialog.askopenfilename(parent=root,title=f"Locate unchanged {source}",filetypes=types)
+                    if not p:return
+                    overrides[source]=p
         stop()
         state["generation"]+=1
         generation=state["generation"]
@@ -804,7 +815,8 @@ def gui(smoke_test=False):
         def work():
             try:
                 started=time.perf_counter()
-                data=open_session(path,document,key,previous)
+                data=open_session(path,document,key,previous,overrides)
+                if overrides:data["recovered"]=True
                 data["timing"]=f"Opened in {time.perf_counter()-started:.2f}s"
                 results.put((generation,data,None))
             except Exception as exc:results.put((generation,None,str(exc)))
@@ -817,13 +829,38 @@ def gui(smoke_test=False):
         data=state["data"]
         show_game_manager(root,game["path"],game["doc"],
                           {"create":create_game,"new":new_game_dialog,"open":open_game,
-                           "update":update_game,"new_session":new_game_session,"session":open_game_session},
+                           "update":update_game,"new_session":new_game_session,"session":open_game_session,
+                           "relink":lambda key:open_game_session(key,True)},
                           data.get("game_session_id") if data else None)
 
     def new_game_dialog():
         if state["busy"]:return
         from game_gui import show_game_manager
         show_game_manager(root,None,None,{"create":create_game,"new":new_game_dialog,"open":open_game})
+
+    def close_active_session():
+        if state["busy"] or not allow_replace():return
+        clear_session()
+
+    def recover_game_session():
+        if state["busy"] or not game["doc"]:return
+        from game_recovery import recovery_file,read_recovery,clear_recovery
+        path=game["path"]
+        if not recovery_file(path).is_file():
+            messagebox.showinfo("No recovery","No recovery file for this game.",parent=root)
+            return
+        if state["data"] and dirty(state["data"]):
+            messagebox.showinfo("Unsaved session","Save or close the current session before recovering.",parent=root)
+            return
+        try:
+            document,key=read_recovery(path)
+            if not messagebox.askyesno("Recover game session","Restore the unsaved session metadata from this game's recovery file? The previous game file will be backed up.",parent=root):return
+            # Verify original source fingerprints before changing saved metadata.
+            open_session(path,document,key,state["data"])
+            update_game(document)
+            clear_recovery(path)
+            open_game_session(key)
+        except (OSError,ValueError) as exc:messagebox.showerror("Cannot recover",str(exc),parent=root)
 
     def autosave():
         nonlocal last_recovery
@@ -834,7 +871,10 @@ def gui(smoke_test=False):
             if key!=last_recovery:
                 try:
                     recovery_path.parent.mkdir(parents=True,exist_ok=True)
-                    save_project(recovery_path,data,current(),locations["output"])
+                    if game["doc"] is not None:
+                        from game_recovery import write_recovery
+                        write_recovery(game["path"],game["doc"],data,current(),locations["output"])
+                    else:save_project(recovery_path,data,current(),locations["output"])
                     last_recovery=key
                 except (OSError,ValueError) as exc:
                     status.set("Automatic recovery save failed: "+str(exc))
@@ -1102,6 +1142,39 @@ def gui(smoke_test=False):
             return None
         return plan
 
+    def deliver_to_unity():
+        data=state["data"]
+        if state["busy"] or not data or not data["audio"] or not game["doc"]:
+            messagebox.showinfo("Game session required","Open a recording session in a game project first.",parent=root)
+            return
+        settings=settings_values(game["doc"],game["path"])
+        if not settings["master"] or not settings["speech"]:
+            messagebox.showinfo("Configure AC delivery","Set a master script and Unity Speech folder in the game project.",parent=root)
+            return
+        plan=current().plan_export(data["lines"],True)
+        if not plan.regions:
+            messagebox.showinfo("No approved takes","Approve recordings first.",parent=root)
+            return
+        if not messagebox.askyesno("Deliver approved WAVs to Unity",
+              f"Export {len(plan.regions)} approved takes at their exact AC Resources paths under:\n{settings['speech']}\n\n"
+              "Lossless PCM extraction; byte-identical files are accepted. Different existing WAVs or competing audio formats stop the batch. Save the session and continue?",parent=root):return
+        if not save_current():return
+        stop()
+        try:
+            from delivery import deliver
+            root.config(cursor="watch")
+            root.update_idletasks()
+            master=read_script(Path(settings["master"]))
+            updated,written,identical=deliver(game["doc"],game["path"],data,current(),settings["speech"],master)
+            try:update_game(updated)
+            except (OSError,ValueError) as exc:
+                raise RuntimeError(f"Audio delivery completed, but receipts could not be saved: {exc}. Re-run delivery to register identical files.") from exc
+            status.set(f"Delivered {len(written)} WAVs; {len(identical)} byte-identical WAVs retained. Receipts saved.")
+            messagebox.showinfo("Delivery complete",status.get(),parent=root)
+        except (OSError,ValueError,RuntimeError,wave.Error) as exc:
+            messagebox.showerror("Delivery failed",str(exc),parent=root)
+        finally:root.config(cursor="")
+
     def export_audio():
         data=state["data"]
         if not data or not data["audio"] or state["busy"]: return
@@ -1170,8 +1243,10 @@ def gui(smoke_test=False):
             target=Path(p)
             if target.resolve()==data["script"].resolve() or (data["audio"] and target.resolve()==data["audio"].resolve()):
                 raise ValueError("Output must not replace an input file.")
-            if target.resolve()==data["project_path"]:
+            if target.resolve()==data["project_path"] or (game["path"] and target.resolve()==game["path"].resolve()):
                 raise ValueError("Labels cannot replace the project file.")
+            if game["path"] and target.resolve() in (game["path"].with_suffix(".s4g.bak"),game["path"].with_suffix(".s4g.recovery")):
+                raise ValueError("Labels cannot replace game recovery or backup files.")
             if fingerprint(data["script"])!=data["hashes"]["script"] or (data["audio"] and fingerprint(data["audio"])!=data["hashes"]["audio"]):
                 raise ValueError("Source files changed. Reanalyze before export.")
             write_labels(target,regions,overwrite=True)
@@ -1291,7 +1366,9 @@ def gui(smoke_test=False):
     file_menu.add_command(label="Open standalone session…",command=open_project)
     file_menu.add_command(label="Open with relocated sources…",command=lambda:open_project(relocate=True))
     file_menu.add_command(label="Save project",command=save_current,accelerator="Ctrl+S")
-    file_menu.add_command(label="Open last recovery…",command=lambda:open_project(recover=True))
+    file_menu.add_command(label="Recover game session…",command=recover_game_session)
+    file_menu.add_command(label="Close active session",command=close_active_session)
+    file_menu.add_command(label="Open last standalone recovery…",command=lambda:open_project(recover=True))
     file_menu.add_separator()
     file_menu.add_command(label="Exit",command=lambda:close())
     menu.add_cascade(label="File",menu=file_menu)
@@ -1310,12 +1387,13 @@ def gui(smoke_test=False):
     menu.add_cascade(label="Edit",menu=edit_menu)
     tools_menu=tk.Menu(menu,tearoff=False)
     tools_menu.add_command(label="Production manager…",command=production_manager)
+    tools_menu.add_command(label="Deliver approved WAVs to Unity…",command=deliver_to_unity)
     tools_menu.add_command(label="Local speech verification…",command=recognition_manager)
     tools_menu.add_command(label="Audio quality control…",command=quality_manager)
     menu.add_cascade(label="Tools",menu=tools_menu)
     help_menu=tk.Menu(menu,tearoff=False)
     help_menu.add_command(label="Quick guide",command=lambda:messagebox.showinfo("Quick guide","Analyze an HTML + WAV pair. Space previews; Enter approves and advances. Drag yellow handles or F2 to edit. Save projects with Ctrl+S. Export approved WAVs. Tools contains production and speech verification.",parent=root))
-    help_menu.add_command(label="About",command=lambda:messagebox.showinfo("About","Speech4Games 1.8\nFrom recorded dialogue to game-ready audio.\n\nAlign · Verify · Edit · Export\n\nLocal voice-over production for game developers.\nAutomatic alignment, non-destructive editing, review,\noptional offline speech recognition, quality control and production tracking.\n\nAdventure Creator script support · MIT license",parent=root))
+    help_menu.add_command(label="About",command=lambda:messagebox.showinfo("About","Speech4Games 1.9\nFrom recorded dialogue to game-ready audio.\n\nAlign · Verify · Edit · Export\n\nLocal voice-over production for game developers.\nAutomatic alignment, non-destructive editing, review,\noptional offline speech recognition, quality control and production tracking.\n\nAdventure Creator script support · MIT license",parent=root))
     menu.add_cascade(label="Help",menu=help_menu)
     root.configure(menu=menu)
     def change_theme(*_):

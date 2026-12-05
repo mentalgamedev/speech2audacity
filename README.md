@@ -189,6 +189,16 @@ Open **Tools > Local speech verification** and choose **Find script assignments*
 
 Review the suggested filename, dialogue and competing candidates. Apply one clear suggestion or explicitly confirm all clear suggestions together. This creates one undoable edit, does not move boundaries, permits alternative takes, never approves a take, and never modifies approved or rejected regions. Missing and alternative-take counts are projected for the proposed assignments, not automatically classified as missing recordings. Unclear matches remain available for manual assignment. Saved transcripts remain tied to exact audio boundaries. No new dependencies are required beyond the existing optional source-install recognition extension; the standalone executable still does not bundle faster-whisper.
 
+## Safe game production delivery (v1.9)
+
+In an original-language game project, save the active session and use **Tools > Deliver approved WAVs to Unity**. The configured master sheet and Speech folder must provide explicit, matching Resources-qualified paths. Only approved, current, uniquely selected takes are eligible. The tool performs lossless PCM extraction into exact nested paths, stages and preflights the batch, rejects ambiguous case/format collisions and unsafe directory links, and never replaces a different existing file. Byte-identical existing WAVs can be registered without rewriting. To update a differing file, explicitly back it up and move it outside the target folder first; ordinary WAV export remains available for processing/staging. Unity .meta files are untouched.
+
+Successful delivery saves SHA-256 receipts inside the game project. Verification reports **Verified export** only when the expected file has matching bytes and the same uniquely approved saved take still matches the current script. Old, differing, and untracked files remain distinguishable. This checks exported bytes, not actual Unity import or audio meaning. If receipt saving fails after WAV creation, run delivery again to register the identical files.
+
+The game manager's **Resolve takes** action retains one existing approval and demotes other current approvals for the selected dialogue. Listen to the candidates in their own sessions first; close any active involved session before resolving to avoid stale editor state. **Relink selected sources** opens a session using newly selected original unchanged HTML/WAV files; save to persist their paths. Hash mismatches are rejected.
+
+Unsaved game session edits produce a game-specific .s4g.recovery sidecar after the existing 30-second recovery interval. **File > Recover game session** validates the saved game's revision and source files before restoring metadata. Recovery never silently replaces newer game revisions. Explicit saves clear the sidecar; keep your normal project backups. The recovery file contains private script metadata; do not commit it publicly.
+
 ## Development
 
     py -m unittest -v
