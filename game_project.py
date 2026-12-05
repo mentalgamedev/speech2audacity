@@ -158,7 +158,7 @@ def protected_sources(doc,path):
     return sources
 
 
-def save_game(path,doc,create=False):
+def save_game(path,doc,create=False,expected=None):
     """Atomic replacement plus one previous-version backup; never replace source files."""
     path=Path(path).resolve()
     validate_game(doc)
@@ -167,7 +167,14 @@ def save_game(path,doc,create=False):
            for target in (path,backup) for source in protected_sources(doc,path)):
         raise ValueError("Game project or backup cannot replace an input source.")
     if create and path.exists():raise FileExistsError("Choose a new game project filename.")
-    if path.exists():load_game(path)  # Refuse to overwrite non-project files.
+    if path.exists():
+        previous_bytes=path.read_bytes()
+        previous=validate_game(json.loads(previous_bytes.decode("utf-8")))
+        if expected is not None and previous!=expected:
+            raise ValueError("Game changed on disk. Reopen it before saving; your active edits have not been discarded.")
+    else:
+        previous_bytes=None
+        if expected is not None:raise ValueError("Saved game is missing. Reopen it before saving.")
     def stage(payload):
         temp=None
         try:
@@ -183,9 +190,12 @@ def save_game(path,doc,create=False):
     temp=stage(json.dumps(doc,ensure_ascii=False,indent=2,allow_nan=False).encode("utf-8"))
     backup_temp=None
     try:
-        if path.exists():
-            backup_temp=stage(path.read_bytes())
+        if previous_bytes is not None:
+            if not path.is_file() or path.read_bytes()!=previous_bytes:
+                raise ValueError("Game changed during save. Reopen before retrying.")
+            backup_temp=stage(previous_bytes)
             backup_temp.replace(backup)
+        elif path.exists():raise FileExistsError("A project appeared at this path during save.")
         if create:
             # Exclusive creation; no silent replacement if a file appeared.
             with path.open("xb") as out:

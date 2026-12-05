@@ -182,6 +182,8 @@ def worklist(doc,report,language="Original"):
         if row.outdated and not row.approved:reasons.append("Saved takes differ from current script")
         if status=="Missing":reasons.append("Missing audio file")
         if status in ("Check","Duplicate"):reasons.append("Audio placement or validity needs attention")
+        if file and file.verification in ("Checksum differs","Outdated receipt","Matches prior export; approval changed","Matches prior export; approval unresolved","Cannot read checksum"):
+            reasons.append(file.verification)
         if not reasons:continue
         content=any(x in reasons for x in ("Added","Dialogue changed","Speaker changed","Saved takes differ from current script"))
         path_only=any(x in reasons for x in ("Filename changed","Resource path changed"))

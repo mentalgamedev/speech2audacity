@@ -199,6 +199,12 @@ The game manager's **Resolve takes** action retains one existing approval and de
 
 Unsaved game session edits produce a game-specific .s4g.recovery sidecar after the existing 30-second recovery interval. **File > Recover game session** validates the saved game's revision and source files before restoring metadata. Recovery never silently replaces newer game revisions. Explicit saves clear the sidecar; keep your normal project backups. The recovery file contains private script metadata; do not commit it publicly.
 
+## Production stabilization (v1.9.1)
+
+Game saves now check the previously loaded document before replacing it, to catch stale edits from another editor. This is an optimistic check, not multi-user locking. Source fingerprints are rechecked after analysis. The session editor tracks output-directory changes and recovery is refreshed when game settings change. Checksum differences and stale export receipts now enter the incremental worklist. Use File > Close game project before opening a standalone session.
+
+The synthetic end-to-end regression suite covers master import, recording batches, real PCM alignment, game save/reopen, approved delivery, checksum verification, script revision, re-recording and recovery. Windows executable smoke testing also constructs a populated editor, exercises approval, undo/redo, save, search and the game manager. It does not substitute for actual actor recordings, Windows playback testing or Unity import/runtime tests.
+
 ## Development
 
     py -m unittest -v

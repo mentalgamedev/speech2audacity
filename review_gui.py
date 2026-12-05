@@ -28,7 +28,7 @@ except ImportError:
 
 def gui(smoke_test=False):
     root = tk.Tk()
-    root.title("Speech4Games 1.9 — Alignment & review")
+    root.title("Speech4Games 1.9.1 — Alignment & review")
     root.geometry("1240x850")
     root.minsize(900,650)
     if smoke_test: root.withdraw()
@@ -356,6 +356,7 @@ def gui(smoke_test=False):
 
     def dirty(data):
         return (data.get("recovered",False) or (game["doc"] is not None and not data.get("game_session_id")) or current()!=data["saved_snapshot"] or
+                locations["output"]!=data.get("output",locations["output"]) or
                 valid_evidence(data.get("recognition",{}),current())!=data.get("saved_recognition",{}))
 
     def update_summary():
@@ -635,11 +636,12 @@ def gui(smoke_test=False):
         if game["doc"] is not None:
             try:
                 updated,key=put_session(game["doc"],game["path"],data,current(),locations["output"],data.get("game_session_id"))
-                save_game(game["path"],updated)
+                save_game(game["path"],updated,expected=game["doc"])
                 game["doc"]=updated
                 data["game_session_id"]=key
                 data["game_session_name"]=get_session(updated,key)["name"]
                 data["saved_snapshot"]=current()
+                data["output"]=locations["output"]
                 data["saved_recognition"]=valid_evidence(data.get("recognition",{}),current())
                 data["recovered"]=False
                 from game_recovery import clear_recovery
@@ -660,6 +662,7 @@ def gui(smoke_test=False):
             save_project(target,data,current(),locations["output"],backup=True)
             data["project_path"]=target
             data["saved_snapshot"]=current()
+            data["output"]=locations["output"]
             data["saved_recognition"]=valid_evidence(data.get("recognition",{}),current())
             data["recovered"]=False
             update_summary()
@@ -673,13 +676,21 @@ def gui(smoke_test=False):
         if not data or not dirty(data): return True
         answer=messagebox.askyesnocancel("Unsaved changes","Save project changes before continuing?")
         if answer is None: return False
-        return save_current() if answer else True
+        if answer:return save_current()
+        if game["doc"] is not None:
+            from game_recovery import clear_recovery
+            clear_recovery(game["path"])
+        return True
 
     recovery_path=settings_path().with_name("recovery.s2a")
     last_recovery=None
 
     def open_project(relocate=False,recover=False):
-        if state["busy"] or not allow_replace(): return
+        if state["busy"]:return
+        if game["doc"] is not None:
+            messagebox.showinfo("Game project is active","Close the game project first to open a standalone session.",parent=root)
+            return
+        if not allow_replace():return
         if recover:
             if not recovery_path.is_file():
                 messagebox.showinfo("No recovery","No automatic recovery file exists.",parent=root)
@@ -745,7 +756,7 @@ def gui(smoke_test=False):
             values["character"].set("")
         finally:syncing=False
         locations["output"]=settings["output"]
-        root.title(f"Speech4Games 1.9 — {document['name']}")
+        root.title(f"Speech4Games 1.9.1 — {document['name']}")
 
     def create_game(path,document):
         if state["busy"] or not allow_replace():return
@@ -768,10 +779,10 @@ def gui(smoke_test=False):
         except (OSError,ValueError) as exc:messagebox.showerror("Cannot open game",str(exc),parent=root)
 
     def update_game(document):
-        save_game(game["path"],document)
+        save_game(game["path"],document,expected=game["doc"])
         game["doc"]=document
         game_label.set(document["name"])
-        root.title(f"Speech4Games 1.9 — {document['name']}")
+        root.title(f"Speech4Games 1.9.1 — {document['name']}")
         data=state["data"]
         if data and data.get("game_session_id"):
             data["game_session_name"]=get_session(document,data["game_session_id"])["name"]
@@ -838,6 +849,13 @@ def gui(smoke_test=False):
         from game_gui import show_game_manager
         show_game_manager(root,None,None,{"create":create_game,"new":new_game_dialog,"open":open_game})
 
+    def close_game():
+        if state["busy"] or not allow_replace():return
+        game.update(path=None,doc=None)
+        game_label.set("No game project")
+        clear_session()
+        root.title("Speech4Games 1.9.1 — Alignment & review")
+
     def close_active_session():
         if state["busy"] or not allow_replace():return
         clear_session()
@@ -867,7 +885,7 @@ def gui(smoke_test=False):
         data=state["data"]
         if data and not state["busy"] and drag["index"] is None and dirty(data):
             evidence=valid_evidence(data.get("recognition",{}),current())
-            key=(id(data),current(),evidence,locations["output"])
+            key=(id(data),current(),evidence,locations["output"],id(game["doc"]))
             if key!=last_recovery:
                 try:
                     recovery_path.parent.mkdir(parents=True,exist_ok=True)
@@ -984,6 +1002,8 @@ def gui(smoke_test=False):
                 finished=time.perf_counter()
                 timing=(f"Analyzed in {finished-started:.2f}s (input/audio {decoded-started:.2f}s, alignment {finished-decoded:.2f}s)"
                         + (" · reused audio analysis" if reused else ""))
+                if fingerprint(script)!=hashes["script"] or (audio and fingerprint(audio)!=hashes["audio"]):
+                    raise ValueError("Input changed during analysis. Analyze again.")
                 data=dict(script=script,audio=audio,lines=lines,pcm=pcm,peaks=pcm.peaks if pcm else None,timing=timing,
                           duration=duration,levels=levels,step=step,summary=summary,
                           original=original,history=History(original),saved_snapshot=original,
@@ -1368,6 +1388,7 @@ def gui(smoke_test=False):
     file_menu.add_command(label="Save project",command=save_current,accelerator="Ctrl+S")
     file_menu.add_command(label="Recover game session…",command=recover_game_session)
     file_menu.add_command(label="Close active session",command=close_active_session)
+    file_menu.add_command(label="Close game project",command=close_game)
     file_menu.add_command(label="Open last standalone recovery…",command=lambda:open_project(recover=True))
     file_menu.add_separator()
     file_menu.add_command(label="Exit",command=lambda:close())
@@ -1393,7 +1414,7 @@ def gui(smoke_test=False):
     menu.add_cascade(label="Tools",menu=tools_menu)
     help_menu=tk.Menu(menu,tearoff=False)
     help_menu.add_command(label="Quick guide",command=lambda:messagebox.showinfo("Quick guide","Analyze an HTML + WAV pair. Space previews; Enter approves and advances. Drag yellow handles or F2 to edit. Save projects with Ctrl+S. Export approved WAVs. Tools contains production and speech verification.",parent=root))
-    help_menu.add_command(label="About",command=lambda:messagebox.showinfo("About","Speech4Games 1.9\nFrom recorded dialogue to game-ready audio.\n\nAlign · Verify · Edit · Export\n\nLocal voice-over production for game developers.\nAutomatic alignment, non-destructive editing, review,\noptional offline speech recognition, quality control and production tracking.\n\nAdventure Creator script support · MIT license",parent=root))
+    help_menu.add_command(label="About",command=lambda:messagebox.showinfo("About","Speech4Games 1.9.1\nFrom recorded dialogue to game-ready audio.\n\nAlign · Verify · Edit · Export\n\nLocal voice-over production for game developers.\nAutomatic alignment, non-destructive editing, review,\noptional offline speech recognition, quality control and production tracking.\n\nAdventure Creator script support · MIT license",parent=root))
     menu.add_cascade(label="Help",menu=help_menu)
     root.configure(menu=menu)
     def change_theme(*_):
@@ -1452,6 +1473,51 @@ def gui(smoke_test=False):
             root.update_idletasks()
             theme_name.set("Dark")
             change_theme()
+            root.update_idletasks()
+            from production import script_html
+            from speech2audacity import Line
+            from game_project import new_game
+            from game_gui import show_game_manager
+            fixture=Path(temp.name)/"smoke"
+            fixture.mkdir()
+            sheet=fixture/"master.html"
+            audio=fixture/"recording.wav"
+            lines=[Line("1","Actor","Test line","Actor1","Resources/Speech/Actor1")]
+            sheet.write_text(script_html(lines),encoding="utf-8")
+            with wave.open(str(audio),"wb") as w:
+                w.setparams((1,2,1000,0,"NONE","not compressed"))
+                w.writeframes(b"\0\0"*200+b"\x00\x20"*600+b"\0\0"*200)
+            path=fixture/"Test.s4g"
+            doc=new_game("Synthetic test",path,{"master":str(sheet)})
+            save_game(path,doc,create=True)
+            use_game(path,doc)
+            values["script"].set(str(sheet))
+            values["audio"].set(str(audio))
+            analyze()
+            generation,data,error=results.get(timeout=20)
+            if error:raise RuntimeError(error)
+            assert generation==state["generation"]
+            state["busy"]=False
+            state["data"]=data
+            view=View.full(data["duration"])
+            sync_reviews()
+            refresh(0)
+            assert table.exists("0")
+            commit(current().mark(0,"Approved"),0)
+            assert current().states==("Approved",)
+            undo()
+            assert current().states==("Unreviewed",)
+            redo()
+            assert current().states==("Approved",)
+            assert save_current()
+            assert len(load_game(path)["sessions"])==1
+            review_search.set("unmatched")
+            assert not table.get_children()
+            clear_filters()
+            assert table.exists("0")
+            manager=show_game_manager(root,path,game["doc"],{},data["game_session_id"])
+            root.update_idletasks()
+            manager.destroy()
             root.update_idletasks()
         finally:
             temp.cleanup()
